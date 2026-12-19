@@ -1,0 +1,29 @@
+BaiduPCS-Rust third-party notices
+=================================
+
+BaiduPCS-Rust is distributed under the Apache License 2.0. See LICENSE.
+
+Rust dependencies
+-----------------
+The binaries are built from the Rust crates pinned in backend/Cargo.lock and
+desktop/Cargo.lock. Each crate retains its own license; the dependency set is
+predominantly dual-licensed MIT OR Apache-2.0. Source and license texts are
+available from the corresponding crate packages on crates.io.
+
+Microsoft Windows App SDK / Windows App Runtime
+-----------------------------------------------
+The installer bundles a self-contained Windows App Runtime 2.6.4 deployment
+produced by windows-reactor-setup. Windows App SDK is licensed under the MIT
+License. See the Microsoft Windows App SDK repository for the full license and
+third-party notices:
+https://github.com/microsoft/WindowsAppSDK
+
+windows-rs / windows-reactor
+----------------------------
+Licensed under MIT OR Apache-2.0.
+https://github.com/microsoft/windows-rs
+
+Inno Setup
+----------
+Only used to build the installer; no Inno Setup runtime is installed with the
+application.
