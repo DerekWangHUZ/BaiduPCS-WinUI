@@ -331,4 +331,6 @@ dist/                    本地构建产物，不提交到 Git
 
 ## 许可证与第三方组件
 
-主项目使用 [Apache License 2.0](LICENSE)。`decrypt-cli` 使用 MIT 许可证。Rust 依赖、Windows App SDK、Windows App Runtime、`windows-rs`/`windows-reactor` 和构建工具的许可说明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
+本项目自有代码使用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)。`decrypt-cli` 继续使用 MIT 许可证。Rust 依赖、Windows App SDK、Windows App Runtime、`windows-rs`/`windows-reactor` 和构建工具的许可说明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。

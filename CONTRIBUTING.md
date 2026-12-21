@@ -104,4 +104,4 @@ docs: 更新安装与故障排查说明
 
 ## 许可证
 
-提交代码即表示你同意以仓库现有的 [Apache License 2.0](LICENSE) 授权该贡献。新增第三方代码或资源时，请同步更新 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。
+提交代码即表示你同意以仓库现有的 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) 授权该贡献。新增第三方代码或资源时，请同步更新 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。

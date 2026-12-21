@@ -3,7 +3,7 @@ name = "baidupcs-desktop"
 version = "0.26.1219"
 edition = "2021"
 rust-version = "1.100"
-license = "Apache-2.0"
+license-file = "../../LICENSE"
 description = "BaiduPCS-Rust native WinUI 3 desktop client"
 
 [[bin]]
