@@ -52,5 +52,13 @@ fn git_build_id() -> Option<String> {
         return None;
     }
     let sha = String::from_utf8(output.stdout).ok()?.trim().to_string();
-    (!sha.is_empty()).then(|| format!("{sha}-dirty"))
+    if sha.is_empty() {
+        return None;
+    }
+    let dirty = Command::new("git")
+        .args(["status", "--porcelain"])
+        .output()
+        .ok()
+        .is_some_and(|status| status.status.success() && !status.stdout.is_empty());
+    Some(if dirty { format!("{sha}-dirty") } else { sha })
 }

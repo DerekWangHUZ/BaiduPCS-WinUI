@@ -16,7 +16,74 @@ fn main() {
 
     println!("cargo:rustc-env=BAIDUPCS_BUILD_ID={build_id}");
     compile_windows_resources(product_version());
-    windows_reactor_setup::as_self_contained();
+    if !reuse_staged_runtime() {
+        windows_reactor_setup::as_self_contained();
+    }
+}
+
+/// When the self-contained Windows App Runtime DLLs and manifest are already
+/// staged in `target/<profile>/`, reuse them instead of re-downloading from NuGet.
+fn reuse_staged_runtime() -> bool {
+    let Some(out_dir) = env::var_os("OUT_DIR").map(PathBuf::from) else {
+        return false;
+    };
+    let mut cursor = out_dir.as_path();
+    let mut profile_dir = None;
+    while let Some(parent) = cursor.parent() {
+        if cursor.file_name().and_then(|n| n.to_str()) == Some("build") {
+            profile_dir = Some(parent.to_path_buf());
+            break;
+        }
+        cursor = parent;
+    }
+    let Some(profile_dir) = profile_dir else {
+        return false;
+    };
+    if !profile_dir
+        .join("Microsoft.WindowsAppRuntime.dll")
+        .is_file()
+        || !profile_dir.join("Microsoft.ui.xaml.dll").is_file()
+    {
+        return false;
+    }
+    let build_dir = profile_dir.join("build");
+    let existing_manifest = find_manifest_in(&build_dir);
+    let Some(existing_manifest) = existing_manifest else {
+        return false;
+    };
+    let manifest_path = out_dir.join("app.manifest");
+    if existing_manifest != manifest_path && fs::copy(&existing_manifest, &manifest_path).is_err() {
+        return false;
+    }
+    println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
+    println!(
+        "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",
+        manifest_path.display()
+    );
+    true
+}
+
+fn find_manifest_in(dir: &Path) -> Option<PathBuf> {
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let direct = path.join("out").join("app.manifest");
+        if direct.is_file() {
+            return Some(direct);
+        }
+        if let Ok(sub_entries) = fs::read_dir(&path) {
+            for sub in sub_entries.filter_map(Result::ok) {
+                let nested = sub.path().join("out").join("app.manifest");
+                if nested.is_file() {
+                    return Some(nested);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn product_version() -> String {
@@ -93,13 +160,13 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "BaiduPCS-Rust contributors"
-            VALUE "FileDescription", "BaiduPCS-Rust native desktop client"
+            VALUE "CompanyName", "BaiduPCS-WinUI contributors"
+            VALUE "FileDescription", "BaiduPCS-WinUI native WinUI 3 desktop client"
             VALUE "FileVersion", "{product_version}"
-            VALUE "InternalName", "BaiduPCS"
-            VALUE "LegalCopyright", "Copyright (c) BaiduPCS-Rust contributors"
-            VALUE "OriginalFilename", "BaiduPCS.exe"
-            VALUE "ProductName", "BaiduPCS-Rust"
+            VALUE "InternalName", "BaiduPCS-WinUI"
+            VALUE "LegalCopyright", "Copyright (c) 2026 DerekWangHUZ & BaiduPCS-WinUI contributors"
+            VALUE "OriginalFilename", "BaiduPCS-WinUI.exe"
+            VALUE "ProductName", "BaiduPCS-WinUI"
             VALUE "ProductVersion", "{product_version}"
         END
     END
@@ -111,8 +178,8 @@ END
 "#
     );
 
-    let source_path = out_dir.join("BaiduPCS.resources.rc");
-    let resource_path = out_dir.join("BaiduPCS.resources.res");
+    let source_path = out_dir.join("BaiduPCS-WinUI.resources.rc");
+    let resource_path = out_dir.join("BaiduPCS-WinUI.resources.res");
     fs::write(&source_path, source).expect("failed to write Windows resource source");
 
     let rc = find_resource_compiler();
@@ -186,5 +253,13 @@ fn git_build_id() -> Option<String> {
         return None;
     }
     let sha = String::from_utf8(output.stdout).ok()?.trim().to_string();
-    (!sha.is_empty()).then(|| format!("{sha}-dirty"))
+    if sha.is_empty() {
+        return None;
+    }
+    let dirty = Command::new("git")
+        .args(["status", "--porcelain"])
+        .output()
+        .ok()
+        .is_some_and(|status| status.status.success() && !status.stdout.is_empty());
+    Some(if dirty { format!("{sha}-dirty") } else { sha })
 }

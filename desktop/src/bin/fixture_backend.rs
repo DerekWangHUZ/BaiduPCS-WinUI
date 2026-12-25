@@ -224,12 +224,23 @@ fn handle(
             "total": 2,
             "hasMore": false
         })),
-        "/api/v1/downloads" | "/api/v1/downloads/all" => envelope(json!([{
-            "id": "dl-1", "file_name": "示例文件.txt", "status": "downloading",
-            "progress": 50.0, "downloaded_size": 524288, "total_size": 1048576,
-            "speed": 65536, "local_path": "C:\\Users\\Public\\fixture\\示例文件.txt",
-            "remote_path": "/示例文件.txt", "owner_uid": 10001
-        }])),
+        "/api/v1/downloads" | "/api/v1/downloads/all" => envelope(json!([
+            {
+                "type": "file",
+                "id": "dl-1", "file_name": "示例文件.txt", "status": "downloading",
+                "progress": 50.0, "downloaded_size": 524288, "total_size": 1048576,
+                "speed": 65536, "local_path": "C:\\Users\\Public\\fixture\\示例文件.txt",
+                "remote_path": "/示例文件.txt", "owner_uid": 10001
+            },
+            {
+                "type": "folder",
+                "id": "fld-1", "name": "样例文件夹", "remote_root": "/样例文件夹",
+                "local_root": "C:\\Users\\Public\\fixture\\样例文件夹",
+                "status": "paused", "downloaded_size": 2097152, "total_size": 4194304,
+                "completed_files": 2, "total_files": 4, "skipped_count": 1,
+                "speed": 0, "owner_uid": 10001
+            }
+        ])),
         "/api/v1/uploads" => envelope(json!([{
             "id": "up-1", "file_name": "fixture.bin", "status": "uploading",
             "progress": 20.0, "uploaded_size": 200, "total_size": 1000,
@@ -274,13 +285,48 @@ fn handle(
             "has_more": false, "page": 1, "count": 1
         })),
         "/api/v1/encryption/status" => envelope(json!({
-            "configured": true, "algorithm": "AES-256-GCM"
+            "enabled": true, "has_key": true, "algorithm": "Aes256Gcm"
+        })),
+        "/api/v1/budget" => envelope(json!({
+            "machine_budget_download": 32,
+            "machine_budget_upload": 32,
+            "per_account": [{
+                "uid": 10001,
+                "vip_cap_download": 16,
+                "base_download": 16,
+                "used_download": 2,
+                "vip_cap_upload": 16,
+                "base_upload": 16,
+                "used_upload": 0
+            }]
+        })),
+        "/api/v1/autobackup/status" => envelope(json!({
+            "config_count": 1,
+            "active_task_count": 0,
+            "watcher_running": true,
+            "watched_path_count": 1,
+            "poll_schedule_count": 1,
+            "encryption_enabled": true
+        })),
+        "/api/v1/system/watch-capability" => envelope(json!({
+            "platform": "windows",
+            "backend": "ReadDirectoryChangesW",
+            "available": true
+        })),
+        "/api/v1/proxy/status" => envelope(json!({
+            "status": "normal",
+            "flap_count": 0,
+            "next_probe_in_secs": null
+        })),
+        "/api/v1/files/download" => envelope(json!({
+            "fs_id": 2,
+            "url": "https://d.pcs.baidu.com/fixture/example.txt"
         })),
         _ if method == "GET" && path.starts_with("/api/v1/autobackup/configs/") => {
             envelope(json!({"tasks": []}))
         }
         _ if method == "GET" && path.starts_with("/api/v1/autobackup/tasks/") => {
-            envelope(json!({"files": []}))
+            envelope(json!({"file_tasks": [], "total": 0, "page": 1, "page_size": 200}))
         }
         _ if method == "GET" && path.starts_with("/api/v1/share-sync/subscriptions/") => {
             envelope(json!({"runs": []}))
@@ -332,6 +378,18 @@ fn serve_websocket(mut stream: TcpStream, scenario: &str) -> std::io::Result<()>
             });
             if socket.send(Message::Text(event.to_string())).is_err() {
                 break;
+            }
+        }
+    } else {
+        // Keep the fixture WebSocket alive until the client disconnects instead of
+        // closing immediately and triggering a 2-second reconnect storm.
+        loop {
+            match socket.read() {
+                Ok(Message::Close(_)) | Err(_) => break,
+                Ok(Message::Ping(payload)) => {
+                    let _ = socket.send(Message::Pong(payload));
+                }
+                _ => {}
             }
         }
     }

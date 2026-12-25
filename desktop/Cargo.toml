@@ -1,13 +1,13 @@
 [package]
-name = "baidupcs-desktop"
-version = "0.26.1219"
+name = "baidupcs-winui"
+version = "0.26.1226"
 edition = "2021"
 rust-version = "1.100"
-license-file = "../../LICENSE"
-description = "BaiduPCS-Rust native WinUI 3 desktop client"
+license-file = "../LICENSE"
+description = "BaiduPCS-WinUI — native WinUI 3 desktop client for BaiduPCS-Rust"
 
 [[bin]]
-name = "BaiduPCS"
+name = "BaiduPCS-WinUI"
 path = "src/main.rs"
 
 [dependencies]

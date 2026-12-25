@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢你参与 BaiduPCS-Rust。本项目是 Rust 后端加原生 WinUI 3 的 Windows 桌面客户端，不包含 Web 前端、Docker 部署或远程后端模式。
+感谢你参与 BaiduPCS-WinUI。本项目是上游 BaiduPCS-Rust 后端加原生 WinUI 3 的 Windows 桌面客户端，不包含 Web 前端、Docker 部署或远程后端模式。
 
 ## 报告问题
 
@@ -21,7 +21,7 @@
 - 桌面端 Rust `1.100.1`。
 - Inno Setup `6.7.3`，仅在构建安装包时需要。
 
-仓库提供两个批处理入口，会加载 Community 版 `vcvars64.bat`：
+仓库提供两个批处理入口，会自动通过 `vswhere.exe` 定位 Visual Studio 的 `vcvars64.bat`：
 
 ```powershell
 cmd.exe /c "scripts\check-backend.bat <cargo 参数>"
@@ -34,13 +34,13 @@ cmd.exe /c "scripts\check-desktop.bat <cargo 参数>"
 
 ```powershell
 cmd.exe /c "scripts\check-backend.bat build"
-cmd.exe /c "scripts\check-desktop.bat build --bin BaiduPCS"
+cmd.exe /c "scripts\check-desktop.bat build --bin BaiduPCS-WinUI"
 
 $env:BAIDUPCS_SIDECAR_PATH="$PWD\backend\target\debug\baidu-netdisk-rust.exe"
-.\desktop\target\debug\BaiduPCS.exe
+.\desktop\target\debug\BaiduPCS-WinUI.exe
 ```
 
-客户端为单实例应用。再次运行前请关闭已有的 `BaiduPCS.exe` 和 Sidecar。
+客户端为单实例应用。再次运行前请关闭已有的 `BaiduPCS-WinUI.exe` 和 Sidecar。
 
 无需真实百度账号时，可使用 fixture 后端：
 
@@ -49,7 +49,7 @@ cmd.exe /c "scripts\check-desktop.bat build --bin fixture_backend"
 
 $env:BAIDUPCS_SIDECAR_PATH="$PWD\desktop\target\debug\fixture_backend.exe"
 $env:BAIDUPCS_FIXTURE_SCENARIO="login-delay-poll"
-.\desktop\target\debug\BaiduPCS.exe
+.\desktop\target\debug\BaiduPCS-WinUI.exe
 ```
 
 登录相关场景见 [README.md](README.md#fixture-冒烟测试)。
@@ -78,7 +78,7 @@ cmd.exe /c "scripts\check-desktop.bat test"
 - 不要在日志、错误信息、测试数据或提交内容中写入真实 Cookie、令牌或账号凭据。
 - 不要提交 `target/`、`dist/`、日志、数据库、会话文件或本机配置。
 - 修改版本时，同步更新根目录 `VERSION` 与 `desktop/Cargo.toml`、`backend/Cargo.toml` 的前三段版本；`VERSION` 必须是四段数字。
-- 修改图标后，确认 `BaiduPCS.exe` 的资源图标、运行中窗口图标、快捷方式和安装器图标均正常。
+- 修改图标后，确认 `BaiduPCS-WinUI.exe` 的资源图标、运行中窗口图标、快捷方式和安装器图标均正常。
 
 ## 提交信息
 

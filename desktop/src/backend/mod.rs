@@ -36,6 +36,12 @@ pub enum Command {
         path: String,
         body: Option<Value>,
     },
+    DownloadToFile {
+        id: u64,
+        method: Method,
+        path: String,
+        dest: PathBuf,
+    },
     Shutdown,
 }
 
@@ -90,6 +96,23 @@ impl BackendClient {
             method,
             path: path.into(),
             body,
+        });
+        id
+    }
+
+    pub fn download_to_file(
+        &mut self,
+        method: Method,
+        path: impl Into<String>,
+        dest: PathBuf,
+    ) -> u64 {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        let _ = self.commands.send(Command::DownloadToFile {
+            id,
+            method,
+            path: path.into(),
+            dest,
         });
         id
     }
@@ -172,6 +195,24 @@ async fn run(
                             let _ = events.send(Event::Response { id, result });
                         });
                     }
+                    Command::DownloadToFile {
+                        id,
+                        method,
+                        path,
+                        dest,
+                    } => {
+                        let client = client.clone();
+                        let endpoint = sidecar.endpoint();
+                        let token = sidecar.token().to_string();
+                        let events = events.clone();
+                        tokio::spawn(async move {
+                            let result = execute_download_to_file(
+                                &client, endpoint, &token, method, &path, &dest,
+                            )
+                            .await;
+                            let _ = events.send(Event::Response { id, result });
+                        });
+                    }
                     Command::Shutdown => break,
                 }
             }
@@ -244,6 +285,40 @@ async fn execute_request(
         return Err(format!("HTTP {status}: {message}"));
     }
     Ok(value)
+}
+
+async fn execute_download_to_file(
+    client: &reqwest::Client,
+    endpoint: Option<sidecar::Endpoint>,
+    token: &str,
+    method: Method,
+    path: &str,
+    dest: &std::path::Path,
+) -> Result<Value, String> {
+    let Some(endpoint) = endpoint else {
+        return Err("Sidecar 尚未就绪".into());
+    };
+    let url = format!("http://127.0.0.1:{}/api/v1{}", endpoint.port, path);
+    let response = client
+        .request(method.as_str().parse().unwrap(), url)
+        .header("X-BaiduPCS-Desktop-Token", token)
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    let status = response.status();
+    let bytes = response.bytes().await.map_err(|error| error.to_string())?;
+    if !status.is_success() {
+        let text = String::from_utf8_lossy(&bytes);
+        return Err(format!("HTTP {status}: {text}"));
+    }
+    if let Some(parent) = dest.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(dest, &bytes).map_err(|error| format!("写入文件失败: {error}"))?;
+    Ok(serde_json::json!({
+        "success": true,
+        "data": { "path": dest.to_string_lossy(), "bytes": bytes.len() }
+    }))
 }
 
 fn start_websocket(

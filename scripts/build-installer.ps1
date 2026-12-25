@@ -175,12 +175,12 @@ if (-not $SkipBackend) {
 }
 if (-not $SkipDesktop) {
     Write-Host "Building desktop client (release, forced invocation)..." -ForegroundColor Cyan
-    Invoke-VcCargo (Join-Path $root "desktop") "build --release --bin BaiduPCS"
+    Invoke-VcCargo (Join-Path $root "desktop") "build --release --bin BaiduPCS-WinUI"
     $desktopBuiltAt = Get-Date
 }
 
 $backendExe = Join-Path $root "backend\target\release\baidu-netdisk-rust.exe"
-$desktopExe = Join-Path $root "desktop\target\release\BaiduPCS.exe"
+$desktopExe = Join-Path $root "desktop\target\release\BaiduPCS-WinUI.exe"
 Assert-ArtifactFresh "backend" $backendSourceTime $backendExe
 Assert-ArtifactFresh "desktop" $desktopSourceTime $desktopExe
 
@@ -195,7 +195,7 @@ New-Item -ItemType Directory -Force -Path $stage, $buildDir | Out-Null
 
 $verified = @()
 $verified += Copy-VerifiedFile $backendExe (Join-Path $stage "baidu-netdisk-rust.exe")
-$verified += Copy-VerifiedFile $desktopExe (Join-Path $stage "BaiduPCS.exe")
+$verified += Copy-VerifiedFile $desktopExe (Join-Path $stage "BaiduPCS-WinUI.exe")
 $verified += Copy-VerifiedFile (Join-Path $root "desktop\assets\icon.ico") (Join-Path $stage "icon.ico")
 $verified += Copy-VerifiedFile $versionFile (Join-Path $stage "VERSION")
 $verified += Copy-VerifiedFile (Join-Path $root "LICENSE") (Join-Path $stage "LICENSE")
@@ -204,6 +204,7 @@ $verified += Copy-VerifiedFile (Join-Path $root "THIRD-PARTY-NOTICES.txt") (Join
 $desktopRelease = Join-Path $root "desktop\target\release"
 $skipNames = @(
     "build", "deps", "incremental", ".fingerprint", "examples", "fixture_backend.exe",
+    "BaiduPCS-WinUI.exe", "BaiduPCS-WinUI.pdb", "baidupcs-winui.pdb",
     "BaiduPCS.exe", "BaiduPCS.pdb", "baidupcs-desktop.pdb", "baidu-netdisk-rust.exe"
 )
 $runtimeFiles = Get-ChildItem -LiteralPath $desktopRelease -File -Recurse |
@@ -236,7 +237,7 @@ $buildInfo | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $buildInfoPath -
 
 $dumpDir = Join-Path $buildDir "dumpbin"
 New-Item -ItemType Directory -Force -Path $dumpDir | Out-Null
-foreach ($exe in @("BaiduPCS.exe", "baidu-netdisk-rust.exe")) {
+foreach ($exe in @("BaiduPCS-WinUI.exe", "baidu-netdisk-rust.exe")) {
     $path = Join-Path $stage $exe
     $out = & cmd.exe /c "call `"$vcvars`" >nul 2>nul && dumpbin /dependents `"$path`""
     $text = ($out | Out-String)
@@ -249,7 +250,7 @@ foreach ($exe in @("BaiduPCS.exe", "baidu-netdisk-rust.exe")) {
 $vcRuntime = @("MSVCP140.dll", "VCRUNTIME140.dll", "VCRUNTIME140_1.dll")
 $needed = $false
 foreach ($file in $vcRuntime) {
-    $found = Select-String -LiteralPath (Join-Path $dumpDir "dumpbin-BaiduPCS.exe.txt") -Pattern ([regex]::Escape($file)) -Quiet
+    $found = Select-String -LiteralPath (Join-Path $dumpDir "dumpbin-BaiduPCS-WinUI.exe.txt") -Pattern ([regex]::Escape($file)) -Quiet
     if (-not $found) {
         $found = Select-String -LiteralPath (Join-Path $dumpDir "dumpbin-baidu-netdisk-rust.exe.txt") -Pattern ([regex]::Escape($file)) -Quiet
     }
@@ -261,8 +262,14 @@ if ($needed) {
     $crt = Get-ChildItem -LiteralPath $redistRoot -Directory |
         Where-Object { $_.Name -match '^\d+\.' } |
         Sort-Object Name -Descending |
-        ForEach-Object { Join-Path $_.FullName "x64\Microsoft.VC143.CRT" } |
-        Where-Object { Test-Path -LiteralPath $_ } |
+        ForEach-Object {
+            $x64Dir = Join-Path $_.FullName "x64"
+            if (Test-Path -LiteralPath $x64Dir -PathType Container) {
+                Get-ChildItem -LiteralPath $x64Dir -Directory -Filter "Microsoft.VC*.CRT" |
+                    Sort-Object Name -Descending |
+                    Select-Object -ExpandProperty FullName
+            }
+        } |
         Select-Object -First 1
     if (-not $crt) {
         throw "VC runtime is required but not found under $redistRoot"
@@ -292,11 +299,11 @@ if (-not $SkipInstaller) {
         throw "Inno Setup 6 not found. Install it or set ISCC_PATH."
     }
     Write-Host "Building installer with $iscc" -ForegroundColor Cyan
-    & $iscc "/DProductVersion=$productVersion" "/DBuildTag=$packageTag" (Join-Path $root "installer\BaiduPCS-Rust.iss")
+    & $iscc "/DProductVersion=$productVersion" "/DBuildTag=$packageTag" (Join-Path $root "installer\BaiduPCS-WinUI.iss")
     if ($LASTEXITCODE -ne 0) {
         throw "Inno Setup failed"
     }
-    $installer = Join-Path $dist "BaiduPCS-Rust-Setup-$productVersion-$packageTag-x64.exe"
+    $installer = Join-Path $dist "BaiduPCS-WinUI-x64-Setup.exe"
     if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
         throw "Expected installer was not produced: $installer"
     }
@@ -314,7 +321,7 @@ $log = [ordered]@{
     backend_sha256 = Get-Sha256 $backendExe
     desktop_sha256 = Get-Sha256 $desktopExe
     stage_backend_sha256 = Get-Sha256 (Join-Path $stage "baidu-netdisk-rust.exe")
-    stage_desktop_sha256 = Get-Sha256 (Join-Path $stage "BaiduPCS.exe")
+    stage_desktop_sha256 = Get-Sha256 (Join-Path $stage "BaiduPCS-WinUI.exe")
     installer = if ($installer) { $installer } else { $null }
     installer_sha256 = if ($installer) { Get-Sha256 $installer } else { $null }
 }

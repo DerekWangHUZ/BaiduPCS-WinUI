@@ -1,6 +1,6 @@
 [package]
 name = "baidu-netdisk-rust"
-version = "0.26.1219"
+version = "0.26.1226"
 edition = "2021"
 rust-version = "1.87"
 

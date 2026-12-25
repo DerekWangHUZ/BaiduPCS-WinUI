@@ -77,10 +77,13 @@ pub async fn create_folder_download(
     );
 
     // 如果未指定策略，从 AppConfig 读取默认值
-    let conflict_strategy = req.conflict_strategy.or_else(|| {
-        let config = app_state.config.blocking_read();
-        Some(config.conflict_strategy.default_download_strategy)
-    });
+    let conflict_strategy = match req.conflict_strategy {
+        Some(strategy) => Some(strategy),
+        None => {
+            let config = app_state.config.read().await;
+            Some(config.conflict_strategy.default_download_strategy)
+        }
+    };
 
     // 🔥 解析 effective_uid
     // 优先使用前端显式 `req.uid`（owner_uid alias），否则回退到 active_uid。

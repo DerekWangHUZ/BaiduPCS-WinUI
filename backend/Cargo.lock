@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "baidu-netdisk-rust"
-version = "0.26.1219"
+version = "0.26.1226"
 dependencies = [
  "aes-gcm",
  "anyhow",

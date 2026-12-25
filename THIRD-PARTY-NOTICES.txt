@@ -1,7 +1,15 @@
-BaiduPCS-Rust third-party notices
-=================================
+BaiduPCS-WinUI third-party notices
+==================================
 
-BaiduPCS-Rust is distributed under the Apache License 2.0. See LICENSE.
+BaiduPCS-WinUI is distributed under the MIT + NO CLAUDE License (MITNC-1.0).
+See LICENSE.
+
+Upstream backend & decrypt-cli
+------------------------------
+The bundled Rust backend (`backend/`, `baidu-netdisk-rust.exe`) and offline
+decryption CLI (`decrypt-cli/`) are derived from upstream BaiduPCS-Rust
+(https://github.com/komorebiCarry/BaiduPCS-Rust). `decrypt-cli` remains
+licensed under the MIT License.
 
 Rust dependencies
 -----------------
@@ -21,7 +29,7 @@ https://github.com/microsoft/WindowsAppSDK
 windows-rs / windows-reactor
 ----------------------------
 Licensed under MIT OR Apache-2.0.
-https://github.com/microsoft/windows-rs
+https://github.com/windows-rs / https://github.com/microsoft/windows-rs
 
 Inno Setup
 ----------

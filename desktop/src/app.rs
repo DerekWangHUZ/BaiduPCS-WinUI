@@ -8,9 +8,10 @@ use windows_reactor::*;
 
 use crate::backend::{BackendClient, Method, SidecarState};
 use crate::models::{
-    apply_task_event, envelope_data, other_accounts, selected_file_paths, AccountSummary,
-    AccountsResponse, FileItem, FileListData, LocalEntry, LocalListData, PublicUserInfo, QrCode,
-    QrStatus, ShareListData, ShareRecord, TaskEventEffect, TaskItem, TaskKind, TasksSummary,
+    apply_task_event, envelope_data, envelope_with_message, extract_share_password, other_accounts,
+    selected_file_paths, split_lines, AccountSummary, AccountsResponse, FileItem, FileListData,
+    LocalEntry, LocalListData, PublicUserInfo, QrCode, QrStatus, ShareListData, ShareRecord,
+    TaskEventEffect, TaskItem, TaskKind, TasksSummary,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,14 +93,14 @@ impl Page {
 
     pub fn icon(self) -> Symbol {
         match self {
-            Self::Files => Symbol::World,
-            Self::Local => Symbol::Folder,
+            Self::Files => Symbol::Folder,
+            Self::Local => Symbol::OpenLocal,
             Self::Downloads => Symbol::Download,
             Self::Uploads => Symbol::Upload,
             Self::Transfers => Symbol::Sync,
             Self::ShareSync => Symbol::Link,
             Self::AutoBackup => Symbol::Save,
-            Self::CloudDl => Symbol::World,
+            Self::CloudDl => Symbol::Globe,
             Self::Shares => Symbol::People,
             Self::Settings => Symbol::Setting,
             Self::Login => Symbol::Account,
@@ -111,6 +112,7 @@ impl Page {
 pub enum TaskFilter {
     All,
     Active,
+    Waiting,
     Completed,
     Failed,
 }
@@ -122,6 +124,8 @@ pub enum Action {
     Refresh,
     RefreshSummary,
     ShowLogin,
+    ShowProfile,
+    Logout,
     StartQr,
     PollQr,
     CookieLogin,
@@ -129,48 +133,71 @@ pub enum Action {
     SwitchAccount(u64),
     DeleteAccount(u64),
     FileOpen(usize),
+    FilePreviewRow(usize),
     FileDir(String),
     FileUp,
     FileSearch,
     FileClearSearch,
     FileSort(String),
     FileToggle(usize),
-    FileSelectVisible(bool),
+    FileToggleSelectAll,
+    FileLoadMore,
     FileNewFolder,
     FileRename,
+    FileRenameRow(usize),
     FileDownload,
+    FileDownloadRow(usize),
     FileShare,
+    FileShareRow(usize),
     FileDelete,
+    FileDeleteRow(usize),
     FileCopy,
+    FileCopyRow(usize),
     FileMove,
+    FileMoveRow(usize),
     FileCrossCopy,
+    FileCrossCopyRow(usize),
     FileCrossMove,
+    FileCrossMoveRow(usize),
     FileCrossDownload,
+    FileCrossDownloadRow(usize),
     FileUpload,
     FileUploadOptions,
     FileUploadFolder,
     LocalOpen(usize),
+    LocalPreview(usize),
     LocalUp,
     LocalToggle(usize),
-    LocalSelectVisible(bool),
-    LocalDownload,
+    LocalToggleSelectAll,
+    LocalSort(String),
+    LocalLoadMore,
+    LocalDelete,
+    LocalUploadSelected,
     TaskFilterChanged(TaskFilter),
+    TaskSort(String),
     TaskDetail(TaskKind, String),
     TaskScanCancel(TaskKind, String),
     TaskSkipped(TaskKind, String),
     TaskOpenFolder,
+    TaskOpenLocal(TaskKind, String),
     TaskOpenRemote(TaskKind, String),
     TaskPause(TaskKind, String),
     TaskResume(TaskKind, String),
     TaskDelete(TaskKind, String),
     TaskCancelTransfer(String),
-    TaskClearFailed,
+    TaskClearFailed(TaskKind),
+    TaskClearCompleted(TaskKind),
+    TaskBatchPause(TaskKind),
+    TaskBatchResume(TaskKind),
     TransferAdd,
+    ShareDirectAdd,
     SubscriptionAdd,
     SubscriptionEdit(String),
     SubscriptionRuns(String),
+    SubscriptionRunItems(String),
     SubscriptionToggle(String, bool),
     SubscriptionTrigger(String),
+    SubscriptionResume(String),
     SubscriptionDelete(String),
     SubscriptionCancelScan(String),
     BackupAdd,
@@ -189,22 +216,28 @@ pub enum Action {
     CloudDetail(String),
     CloudCancel(String),
     CloudDelete(String),
-    CloudDownload(String),
     ShareCopy(usize),
     ShareCopyPassword(usize),
+    ShareDetail(u64),
+    ShareCancelOne(u64),
     ShareToggle(usize),
+    ShareToggleSelectAll,
     ShareCancelSelected,
     ShareExpire,
     SharePage(i32),
     SettingsSave,
+    SettingsResetRecommended,
+    SettingsCleanupTempDirs,
     SettingsPickDownloadDir,
-    SettingsPickShareTemp,
     SettingsTestProxy,
     SettingsTestNotify,
     EncryptionRefresh,
     EncryptionGenerate,
     EncryptionImport,
     EncryptionExport,
+    EncryptionExportBundle,
+    EncryptionExportMapping,
+    EncryptionExportKeys,
     EncryptionDelete,
     DialogSubmit,
     DialogClose,
@@ -237,11 +270,17 @@ pub enum SettingField {
     DownloadThreads,
     DownloadChunk,
     DownloadConcurrent,
+    DownloadMaxRetries,
+    DownloadAskEachTime,
     UploadThreads,
     UploadChunk,
     UploadConcurrent,
+    UploadMaxRetries,
+    UploadSkipHidden,
+    UploadSkipRapid,
     DownloadConflict,
     UploadConflict,
+    TransferDefaultBehavior,
     ShareTempDir,
     ProxyType,
     ProxyHost,
@@ -257,15 +296,26 @@ pub enum SettingField {
     WebhookEnabled,
     WebhookUrl,
     WebhookMethod,
+    WebhookContentType,
+    WebhookBodyTemplate,
+    WebhookTimeout,
+    WebhookHeaders,
     NotifyDownload,
-    NotifyUpload,
+    NotifyDownloadFailed,
+    NotifyTransfer,
+    NotifyTransferFailed,
     NotifyShareSync,
+    NotifyShareSyncFailed,
+    NotifyShareSyncLinkInvalid,
     NotifyAutobackup,
+    NotifyAutobackupFailed,
+    NotifyFileListLimit,
     ExcludePresets,
     ExcludeRegexPresets,
     UiRememberPath,
     UiQuickBar,
     UiHighlightDead,
+    UiDisableDeadShareActions,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -278,7 +328,12 @@ pub enum DialogKind {
     CrossMove,
     CrossDownload,
     Share,
+    ShareExpire,
+    ShareResult,
+    UserProfile,
+    FilePreview,
     Transfer,
+    ShareDirectDownload,
     NewSubscription,
     EditSubscription,
     NewBackup,
@@ -287,15 +342,23 @@ pub enum DialogKind {
     CloudDownload,
     ImportKey,
     ConfirmDeleteFiles,
+    ConfirmDeleteLocalFiles,
     ConfirmDeleteAccount(u64),
     ConfirmCancelShares,
     ConfirmDeleteTask(TaskKind, String),
+    ConfirmCancelTransfer(String),
+    ConfirmCancelCloud(String),
+    ConfirmClearFailed(TaskKind),
+    ConfirmClearCompleted(TaskKind),
     ConfirmDeleteSubscription(String),
     ConfirmDeleteBackup(String),
     ConfirmResetBackupSync(String),
     ConfirmBackupCleanup,
     ConfirmDeleteCloud(u64),
     ConfirmDeleteKey,
+    ConfirmResetRecommended,
+    ConfirmCleanupTempDirs,
+    ConfirmLogout,
 }
 
 #[derive(Clone, Debug)]
@@ -386,9 +449,15 @@ pub struct Op {
 #[derive(Debug, Clone)]
 enum Tag {
     Accounts,
-    Files,
-    Search,
-    Local,
+    Files {
+        append: bool,
+    },
+    Search {
+        append: bool,
+    },
+    Local {
+        append: bool,
+    },
     Downloads,
     Uploads,
     Transfers,
@@ -396,6 +465,20 @@ enum Tag {
     Summary,
     Config,
     Encryption,
+    Budget,
+    BackupStatus,
+    WatchCapability,
+    ProxyStatus,
+    ProxyTest,
+    NotifyTest,
+    FilePreviewUrl {
+        name: String,
+        size: u64,
+    },
+    FileOp(Op),
+    ShareCreated,
+    ShareExpireResult,
+    ShareDetailModal(u64),
     QrCreate {
         attempt: u64,
     },
@@ -421,8 +504,15 @@ enum Tag {
     CloudDetail(String),
     TaskDetail(String),
     SubscriptionRuns(String),
+    SubscriptionRunItems(String),
     SharePassword(u64),
     ExportKey,
+    ExportJson {
+        label: String,
+        filename: String,
+    },
+    ExportBundle,
+    EncryptionGenerated,
     Op(Op),
 }
 
@@ -459,6 +549,11 @@ pub struct Root {
     pub config: Value,
     pub settings: crate::models::SettingsForm,
     pub encryption: Value,
+    pub budget: Value,
+    pub backup_status: Value,
+    pub watch_capability: Value,
+    pub proxy_status: Value,
+    pub remembered_dirs: HashMap<u64, String>,
     pub socket_connected: bool,
     pub socket_dirty: bool,
     pub notice: Option<Notice>,
@@ -477,6 +572,7 @@ pub struct Root {
     pub qr_status: String,
     pub qr_next_poll: Option<Instant>,
     pub file_dir: String,
+    pub file_page: u32,
     pub file_search: String,
     pub file_searching: bool,
     pub files: Vec<FileItem>,
@@ -487,7 +583,11 @@ pub struct Root {
     pub file_desc: bool,
     pub file_loading: bool,
     pub file_error: Option<String>,
+    pub local_root: String,
     pub local_path: String,
+    pub local_page_num: usize,
+    pub local_sort: String,
+    pub local_desc: bool,
     pub local_entries: Vec<LocalEntry>,
     pub local_selected: HashSet<String>,
     pub local_loading: bool,
@@ -502,11 +602,15 @@ pub struct Root {
     pub uploads: Vec<TaskItem>,
     pub transfers: Vec<TaskItem>,
     pub task_filter: TaskFilter,
+    pub task_sort: String,
+    pub task_desc: bool,
     pub tasks_error: Option<String>,
     pub subscriptions: Vec<Value>,
     pub subscription_runs: Vec<Value>,
     pub subscription_runs_for: Option<String>,
     pub subscription_run_filter: String,
+    pub subscription_run_items: Vec<Value>,
+    pub subscription_run_items_for: Option<String>,
     pub backups: Vec<Value>,
     pub backup_tasks: Vec<Value>,
     pub selected_backup: Option<String>,
@@ -517,6 +621,8 @@ pub struct Root {
     pub cloud_detail_for: Option<String>,
     pub shares: Vec<ShareRecord>,
     pub share_page: u32,
+    pub share_total: u32,
+    pub share_count: usize,
     pub share_has_more: bool,
     pub share_selected: HashSet<u64>,
     pub dialog: Option<DialogState>,
@@ -646,6 +752,14 @@ impl Root {
             Page::Settings => {
                 self.refresh_config();
                 self.request(Tag::Encryption, Method::Get, "/encryption/status", None);
+                self.request(Tag::Budget, Method::Get, "/budget", None);
+                self.request(
+                    Tag::WatchCapability,
+                    Method::Get,
+                    "/system/watch-capability",
+                    None,
+                );
+                self.request(Tag::ProxyStatus, Method::Get, "/proxy/status", None);
             }
             Page::Login => {}
         }
@@ -653,15 +767,20 @@ impl Root {
     }
 
     pub fn load_files(&mut self) {
-        self.file_loading = true;
+        self.file_page = 1;
+        self.load_files_page(1, false);
+    }
+
+    pub fn load_files_page(&mut self, page: u32, append: bool) {
+        self.file_loading = !append;
         self.file_error = None;
         if self.file_searching {
             let key = url::form_urlencoded::byte_serialize(self.file_search.as_bytes())
                 .collect::<String>();
             self.request(
-                Tag::Search,
+                Tag::Search { append },
                 Method::Get,
-                format!("/files/search?key={key}&page=1&num=1000&recursion=1"),
+                format!("/files/search?key={key}&page={page}&num=200&recursion=1"),
                 None,
             );
         } else {
@@ -670,10 +789,10 @@ impl Root {
             let order =
                 url::form_urlencoded::byte_serialize(self.file_sort.as_bytes()).collect::<String>();
             self.request(
-                Tag::Files,
+                Tag::Files { append },
                 Method::Get,
                 format!(
-                    "/files?dir={dir}&page=1&page_size=1000&order={order}&desc={}",
+                    "/files?dir={dir}&page={page}&page_size=200&order={order}&desc={}",
                     self.file_desc
                 ),
                 None,
@@ -682,14 +801,23 @@ impl Root {
     }
 
     pub fn load_local(&mut self) {
-        self.local_loading = true;
+        self.local_page_num = 0;
+        self.load_local_page(0, false);
+    }
+
+    pub fn load_local_page(&mut self, page: usize, append: bool) {
+        self.local_loading = !append;
         self.local_error = None;
         let path =
             url::form_urlencoded::byte_serialize(self.local_path.as_bytes()).collect::<String>();
+        let order = if self.local_desc { "desc" } else { "asc" };
         self.request(
-            Tag::Local,
+            Tag::Local { append },
             Method::Get,
-            format!("/local-files?path={path}&page=0&page_size=1000"),
+            format!(
+                "/local-files?path={path}&page={page}&page_size=200&sort_field={}&sort_order={order}",
+                self.local_sort
+            ),
             None,
         );
     }
@@ -704,7 +832,7 @@ impl Root {
             TaskKind::Download => self.request(
                 Tag::Downloads,
                 Method::Get,
-                format!("/downloads{uid}"),
+                format!("/downloads/all{uid}"),
                 None,
             ),
             TaskKind::Upload => {
@@ -736,6 +864,7 @@ impl Root {
 
     pub fn load_backups(&mut self) {
         self.request(Tag::Backups, Method::Get, "/autobackup/configs", None);
+        self.request(Tag::BackupStatus, Method::Get, "/autobackup/status", None);
         if let Some(id) = self.selected_backup.clone() {
             self.load_backup_tasks(&id);
         }
@@ -768,10 +897,23 @@ impl Root {
     pub fn load_subscription_runs(&mut self, id: &str) {
         self.subscription_runs_for = Some(id.to_string());
         self.subscription_runs.clear();
+        self.subscription_run_items.clear();
+        self.subscription_run_items_for = None;
         self.request(
             Tag::SubscriptionRuns(id.to_string()),
             Method::Get,
-            format!("/share-sync/subscriptions/{id}/runs?limit=50"),
+            format!("/share-sync/subscriptions/{id}/runs?page=1&page_size=50"),
+            None,
+        );
+    }
+
+    pub fn load_subscription_run_items(&mut self, run_id: &str) {
+        self.subscription_run_items_for = Some(run_id.to_string());
+        self.subscription_run_items.clear();
+        self.request(
+            Tag::SubscriptionRunItems(run_id.to_string()),
+            Method::Get,
+            format!("/share-sync/runs/{run_id}/items?page=1&page_size=100"),
             None,
         );
     }
@@ -1061,11 +1203,11 @@ impl Root {
 
     fn handle_error(&mut self, tag: Tag, error: String) {
         match tag {
-            Tag::Files | Tag::Search => {
+            Tag::Files { .. } | Tag::Search { .. } => {
                 self.file_loading = false;
                 self.file_error = Some(error);
             }
-            Tag::Local => {
+            Tag::Local { .. } => {
                 self.local_loading = false;
                 self.local_error = Some(error);
             }
@@ -1130,7 +1272,7 @@ impl Root {
                     self.ensure_qr_started();
                 }
             }
-            Tag::Files => match envelope_data(value).and_then(|data| {
+            Tag::Files { append } => match envelope_data(value).and_then(|data| {
                 serde_json::from_value::<FileListData>(data).map_err(|error| error.to_string())
             }) {
                 Ok(data) => {
@@ -1139,10 +1281,21 @@ impl Root {
                     } else {
                         data.dir
                     };
-                    self.files = data.list;
-                    self.file_total = data.total;
+                    if let Some(uid) = self.active_uid {
+                        if self.settings.ui_remember_path {
+                            self.remembered_dirs.insert(uid, self.file_dir.clone());
+                        }
+                    }
+                    if append {
+                        self.files.extend(data.list);
+                        self.file_total = self.files.len();
+                    } else {
+                        self.files = data.list;
+                        self.file_total = data.total.max(self.files.len());
+                        self.file_selected.clear();
+                    }
+                    self.file_page = data.page.max(self.file_page);
                     self.file_has_more = data.has_more;
-                    self.file_selected.clear();
                     self.file_loading = false;
                     self.file_error = None;
                 }
@@ -1151,20 +1304,29 @@ impl Root {
                     self.file_error = Some(error);
                 }
             },
-            Tag::Search => match envelope_data(value).and_then(|data| {
+            Tag::Search { append } => match envelope_data(value).and_then(|data| {
+                let has_more = data
+                    .get("has_more")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 data.get("list")
                     .cloned()
                     .ok_or_else(|| "搜索结果格式无效".to_string())
                     .and_then(|list| {
                         serde_json::from_value::<Vec<FileItem>>(list)
+                            .map(|items| (items, has_more))
                             .map_err(|error| error.to_string())
                     })
             }) {
-                Ok(list) => {
-                    self.files = list;
+                Ok((list, has_more)) => {
+                    if append {
+                        self.files.extend(list);
+                    } else {
+                        self.files = list;
+                        self.file_selected.clear();
+                    }
                     self.file_total = self.files.len();
-                    self.file_has_more = false;
-                    self.file_selected.clear();
+                    self.file_has_more = has_more;
                     self.file_loading = false;
                     self.file_error = None;
                 }
@@ -1173,16 +1335,23 @@ impl Root {
                     self.file_error = Some(error);
                 }
             },
-            Tag::Local => match envelope_data(value).and_then(|data| {
+            Tag::Local { append } => match envelope_data(value).and_then(|data| {
                 serde_json::from_value::<LocalListData>(data).map_err(|error| error.to_string())
             }) {
                 Ok(data) => {
                     if !data.current_path.is_empty() {
+                        if self.local_root.is_empty() {
+                            self.local_root = data.current_path.clone();
+                        }
                         self.local_path = data.current_path;
                     }
-                    self.local_entries = data.entries;
+                    if append {
+                        self.local_entries.extend(data.entries);
+                    } else {
+                        self.local_entries = data.entries;
+                        self.local_selected.clear();
+                    }
                     self.local_has_more = data.has_more;
-                    self.local_selected.clear();
                     self.local_loading = false;
                     self.local_error = None;
                 }
@@ -1192,7 +1361,10 @@ impl Root {
                 }
             },
             Tag::Downloads => match parse_task_list(value, TaskKind::Download) {
-                Ok(tasks) => self.downloads = tasks,
+                Ok(mut tasks) => {
+                    crate::models::sort_tasks_by(&mut tasks, &self.task_sort, self.task_desc);
+                    self.downloads = tasks;
+                }
                 Err(error) => self.tasks_error = Some(error),
             },
             Tag::Uploads => match parse_task_list(value, TaskKind::Upload) {
@@ -1234,6 +1406,225 @@ impl Root {
             Tag::Encryption => {
                 self.encryption = envelope_data(value).unwrap_or(Value::Null);
             }
+            Tag::Budget => {
+                self.budget = envelope_data(value).unwrap_or(Value::Null);
+            }
+            Tag::BackupStatus => {
+                self.backup_status = envelope_data(value).unwrap_or(Value::Null);
+            }
+            Tag::WatchCapability => {
+                self.watch_capability = envelope_data(value).unwrap_or(Value::Null);
+            }
+            Tag::ProxyStatus => {
+                self.proxy_status = envelope_data(value).unwrap_or(Value::Null);
+            }
+            Tag::ProxyTest => match envelope_data(value) {
+                Ok(data) => {
+                    let ok = data
+                        .get("success")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    if ok {
+                        let latency = data
+                            .get("latency_ms")
+                            .and_then(Value::as_u64)
+                            .map(|ms| format!("（延迟 {ms} ms）"))
+                            .unwrap_or_default();
+                        self.notify(format!("代理连通性测试成功{latency}"));
+                    } else {
+                        let err = data
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("代理连接失败");
+                        self.fail(format!("代理测试失败：{err}"));
+                    }
+                }
+                Err(error) => self.fail(format!("代理测试失败：{error}")),
+            },
+            Tag::NotifyTest => match envelope_data(value) {
+                Ok(data) => {
+                    let ok = data
+                        .get("success")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let details = data
+                        .get("results")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .map(|item| {
+                                    let ch = item
+                                        .get("channel")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("channel");
+                                    let ch_ok = item
+                                        .get("success")
+                                        .and_then(Value::as_bool)
+                                        .unwrap_or(false);
+                                    if ch_ok {
+                                        format!("{ch}: 成功")
+                                    } else {
+                                        let e = item
+                                            .get("error")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or("失败");
+                                        format!("{ch}: 失败 ({e})")
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                                .join("；")
+                        })
+                        .unwrap_or_default();
+                    if ok {
+                        self.notify(if details.is_empty() {
+                            "测试通知发送成功".into()
+                        } else {
+                            format!("测试通知发送成功：{details}")
+                        });
+                    } else {
+                        self.fail(if details.is_empty() {
+                            "测试通知发送失败".into()
+                        } else {
+                            format!("测试通知发送失败：{details}")
+                        });
+                    }
+                }
+                Err(error) => self.fail(format!("测试通知失败：{error}")),
+            },
+            Tag::FilePreviewUrl { name, size } => match envelope_data(value) {
+                Ok(data) => {
+                    let url = data
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    if url.is_empty() {
+                        self.fail("未获取到文件直链");
+                    } else {
+                        let mut dialog =
+                            DialogState::new(DialogKind::FilePreview, "文件预览 / 播放");
+                        dialog.primary = "用默认程序 / 浏览器打开".into();
+                        dialog.secondary = "关闭".into();
+                        dialog.text1 = name;
+                        dialog.text2 = url;
+                        dialog.text3 = format!(
+                            "大小：{}（可复制直链粘贴至 PotPlayer / VLC / MPV 播放，或点击下方直接打开）",
+                            crate::models::format_size(size)
+                        );
+                        self.dialog = Some(dialog);
+                    }
+                }
+                Err(error) => self.fail(format!("获取预览链接失败：{error}")),
+            },
+            Tag::FileOp(op) => match envelope_data(value) {
+                Ok(data) => {
+                    let kind = data.get("kind").and_then(Value::as_str).unwrap_or_default();
+                    if kind == "failed" || kind == "partial" {
+                        let msg = data
+                            .get("message")
+                            .or_else(|| data.get("error"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("文件操作失败（可能存在同名冲突或风控限制）");
+                        self.fail(msg.to_string());
+                        self.load_files();
+                    } else {
+                        self.notify(op.done);
+                        self.load_files();
+                    }
+                }
+                Err(error) => self.fail(error),
+            },
+            Tag::ShareCreated => match envelope_data(value) {
+                Ok(data) => {
+                    let link = data
+                        .get("link")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    let pwd = data
+                        .get("pwd")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    let mut dialog = DialogState::new(DialogKind::ShareResult, "分享已创建");
+                    dialog.primary = "复制链接和提取码".into();
+                    dialog.secondary = "关闭".into();
+                    dialog.text1 = link;
+                    dialog.text2 = pwd;
+                    dialog.text3 = "分享链接已创建成功，可直接复制发送。".into();
+                    self.dialog = Some(dialog);
+                    self.notify("分享已创建");
+                    self.load_shares(self.share_page);
+                }
+                Err(error) => self.fail(format!("创建分享失败：{error}")),
+            },
+            Tag::ShareExpireResult => match envelope_data(value) {
+                Ok(data) => {
+                    let ok = data
+                        .get("successCount")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    let failed = data.get("failedCount").and_then(Value::as_u64).unwrap_or(0);
+                    if failed > 0 {
+                        let first_err = data
+                            .get("results")
+                            .and_then(Value::as_array)
+                            .and_then(|arr| {
+                                arr.iter()
+                                    .find_map(|item| item.get("error").and_then(Value::as_str))
+                            })
+                            .unwrap_or("部分分享修改失败");
+                        self.fail(format!(
+                            "修改有效期完成：成功 {ok} 条，失败 {failed} 条（{first_err}）"
+                        ));
+                    } else {
+                        self.notify(format!("已修改 {ok} 条分享的有效期"));
+                    }
+                    self.load_shares(self.share_page);
+                }
+                Err(error) => self.fail(format!("修改有效期失败：{error}")),
+            },
+            Tag::ShareDetailModal(share_id) => match envelope_data(value) {
+                Ok(data) => {
+                    let pwd = data
+                        .get("pwd")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    let shorturl = data
+                        .get("shorturl")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    let fallback = self
+                        .shares
+                        .iter()
+                        .find(|s| s.share_id == share_id)
+                        .map(|s| {
+                            if s.shortlink.starts_with("http") {
+                                s.shortlink.clone()
+                            } else {
+                                format!(
+                                    "https://pan.baidu.com/s/{}",
+                                    s.shortlink.trim_start_matches('/')
+                                )
+                            }
+                        })
+                        .unwrap_or_default();
+                    let mut dialog = DialogState::new(DialogKind::ShareResult, "分享详情");
+                    dialog.primary = "复制链接和提取码".into();
+                    dialog.secondary = "关闭".into();
+                    dialog.text1 = if shorturl.is_empty() {
+                        fallback
+                    } else {
+                        shorturl
+                    };
+                    dialog.text2 = pwd;
+                    dialog.text3 = format!("分享 ID：{share_id}");
+                    self.dialog = Some(dialog);
+                }
+                Err(error) => self.fail(format!("获取分享详情失败：{error}")),
+            },
             Tag::QrCreate { attempt } if attempt == self.qr_attempt => {
                 self.qr_loading = false;
                 match envelope_data(value)
@@ -1315,12 +1706,12 @@ impl Root {
             }
             Tag::CookieLogin { add, attempt } if attempt == self.cookie_attempt => {
                 self.cookie_loading = false;
-                match envelope_data(value) {
-                    Ok(data) => match serde_json::from_value::<PublicUserInfo>(data) {
+                match envelope_with_message(value) {
+                    Ok((data, warning)) => match serde_json::from_value::<PublicUserInfo>(data) {
                         Ok(user) => {
                             self.cookie_error = None;
                             let name = user.username;
-                            let message = if name.is_empty() {
+                            let base = if name.is_empty() {
                                 if add {
                                     "账号已添加".to_string()
                                 } else {
@@ -1330,6 +1721,10 @@ impl Root {
                                 format!("账号已添加：{name}")
                             } else {
                                 format!("登录成功：{name}")
+                            };
+                            let message = match warning {
+                                Some(warn) => format!("{base}（提示：{warn}）"),
+                                None => base,
                             };
                             self.begin_login_confirmation(user.uid, message, LoginSource::Cookie);
                         }
@@ -1387,6 +1782,12 @@ impl Root {
                 if let Ok(data) = envelope_data(value).and_then(|data| {
                     serde_json::from_value::<ShareListData>(data).map_err(|error| error.to_string())
                 }) {
+                    self.share_total = data.total;
+                    self.share_count = if data.count > 0 {
+                        data.count
+                    } else {
+                        data.list.len()
+                    };
                     self.shares = data.list;
                     self.share_has_more = data.has_more;
                     self.share_page = data.page.max(1);
@@ -1446,7 +1847,8 @@ impl Root {
                 if self.backup_files_for.as_deref() == Some(id.as_str()) {
                     let data = envelope_data(value).unwrap_or(Value::Null);
                     self.backup_files = data
-                        .get("files")
+                        .get("file_tasks")
+                        .or_else(|| data.get("files"))
                         .or_else(|| data.get("tasks"))
                         .and_then(Value::as_array)
                         .cloned()
@@ -1465,6 +1867,57 @@ impl Root {
                         .unwrap_or_default();
                 }
             }
+            Tag::SubscriptionRunItems(run_id) => {
+                if self.subscription_run_items_for.as_deref() == Some(run_id.as_str()) {
+                    let data = envelope_data(value).unwrap_or(Value::Null);
+                    self.subscription_run_items = data
+                        .get("items")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .or_else(|| data.as_array().cloned())
+                        .unwrap_or_default();
+                }
+            }
+            Tag::ExportJson { label, filename } => match envelope_data(value) {
+                Ok(data) => {
+                    let dir = if !self.download_target.trim().is_empty() {
+                        PathBuf::from(&self.download_target)
+                    } else {
+                        data_root().join("exports")
+                    };
+                    let _ = std::fs::create_dir_all(&dir);
+                    let dest = dir.join(&filename);
+                    let text = serde_json::to_string_pretty(&data).unwrap_or_default();
+                    match std::fs::write(&dest, text) {
+                        Ok(()) => self.notify(format!("{label}已导出到 {}", dest.display())),
+                        Err(err) => self.fail(format!("导出{label}失败：{err}")),
+                    }
+                }
+                Err(error) => self.fail(format!("导出{label}失败：{error}")),
+            },
+            Tag::ExportBundle => match envelope_data(value) {
+                Ok(data) => {
+                    let path = data.get("path").and_then(Value::as_str).unwrap_or_default();
+                    self.notify(format!("解密数据包已导出到 {path}"));
+                }
+                Err(error) => self.fail(format!("导出解密数据包失败：{error}")),
+            },
+            Tag::EncryptionGenerated => match envelope_data(value) {
+                Ok(data) => {
+                    if let Some(key) = data.get("key").and_then(Value::as_str) {
+                        let copied = crate::native::copy_to_clipboard(key);
+                        self.notify(if copied {
+                            "已生成加密密钥并自动复制到剪贴板，请妥善备份"
+                        } else {
+                            "已生成加密密钥，请及时导出备份"
+                        });
+                    } else {
+                        self.notify("已生成加密密钥");
+                    }
+                    self.request(Tag::Encryption, Method::Get, "/encryption/status", None);
+                }
+                Err(error) => self.fail(format!("生成密钥失败：{error}")),
+            },
             Tag::SharePassword(id) => {
                 let _ = id;
                 if let Ok(data) = envelope_data(value) {
@@ -1520,10 +1973,22 @@ impl Root {
         }
     }
 
+    fn ensure_row_selected(&mut self, index: usize) -> bool {
+        let Some(item) = self.files.get(index) else {
+            return false;
+        };
+        if !self.file_selected.contains(&item.fs_id) {
+            self.file_selected.clear();
+            self.file_selected.insert(item.fs_id);
+        }
+        true
+    }
+
     fn on_action(&mut self, action: Action) {
         match action {
             Action::Navigate(page) => {
                 self.page = page;
+                self.notice = None;
                 self.invalidate();
                 if page != Page::Login {
                     self.refresh_page();
@@ -1536,9 +2001,22 @@ impl Root {
             Action::RefreshSummary => self.refresh_summary(),
             Action::ShowLogin => {
                 self.page = Page::Login;
+                self.notice = None;
                 self.invalidate();
                 self.cancel_login_requests();
                 self.ensure_qr_started();
+            }
+            Action::ShowProfile => {
+                let mut dialog = DialogState::new(DialogKind::UserProfile, "账号信息");
+                dialog.primary = "退出当前账号".into();
+                dialog.secondary = "关闭".into();
+                self.dialog = Some(dialog);
+            }
+            Action::Logout => {
+                let mut dialog = DialogState::new(DialogKind::ConfirmLogout, "退出当前账号");
+                dialog.text1 =
+                    "退出后需要重新扫码或导入 Cookie 才能再次使用该账号，确定继续？".into();
+                self.dialog = Some(dialog);
             }
             Action::StartQr => {
                 self.qr_attempt = self.qr_attempt.wrapping_add(1);
@@ -1565,6 +2043,28 @@ impl Root {
                 if self.active_uid == Some(uid) {
                     return;
                 }
+                if let Some(prev_uid) = self.active_uid {
+                    if self.settings.ui_remember_path {
+                        self.remembered_dirs.insert(prev_uid, self.file_dir.clone());
+                    }
+                }
+                self.file_dir = if self.settings.ui_remember_path {
+                    self.remembered_dirs
+                        .get(&uid)
+                        .cloned()
+                        .unwrap_or_else(|| "/".into())
+                } else {
+                    "/".into()
+                };
+                self.file_searching = false;
+                self.file_search.clear();
+                self.file_selected.clear();
+                self.share_page = 1;
+                self.share_selected.clear();
+                self.cloud_detail = None;
+                self.cloud_detail_for = None;
+                self.task_detail = None;
+                self.task_detail_for = None;
                 self.request(
                     Tag::Op(Op {
                         done: "账号已切换".into(),
@@ -1580,18 +2080,87 @@ impl Root {
                     let mut dialog =
                         DialogState::new(DialogKind::ConfirmDeleteAccount(uid), "删除账号");
                     dialog.text1 = "删除后需要重新登录该账号，确定继续？".into();
+                    dialog.checked = true;
                     dialog
                 });
             }
             Action::FileOpen(index) => {
-                if let Some(item) = self.files.get(index) {
+                if let Some(item) = self.files.get(index).cloned() {
                     if item.is_dir() {
-                        self.file_dir = item.path.clone();
+                        self.file_dir = item.path;
                         self.file_searching = false;
                         self.file_search.clear();
                         self.invalidate();
                         self.load_files();
+                    } else {
+                        self.on_action(Action::FilePreviewRow(index));
                     }
+                }
+            }
+            Action::FilePreviewRow(index) => {
+                if let Some(item) = self.files.get(index).cloned() {
+                    if item.is_dir() {
+                        self.on_action(Action::FileOpen(index));
+                        return;
+                    }
+                    let encoded = url::form_urlencoded::byte_serialize(item.path.as_bytes())
+                        .collect::<String>();
+                    self.request(
+                        Tag::FilePreviewUrl {
+                            name: item.display_name().to_string(),
+                            size: item.display_size(),
+                        },
+                        Method::Get,
+                        format!("/files/download?fs_id={}&path={encoded}", item.fs_id),
+                        None,
+                    );
+                }
+            }
+            Action::FileDownloadRow(index) => {
+                if self.ensure_row_selected(index) {
+                    self.on_action(Action::FileDownload);
+                }
+            }
+            Action::FileRenameRow(index) => {
+                if let Some(item) = self.files.get(index) {
+                    self.file_selected.clear();
+                    self.file_selected.insert(item.fs_id);
+                    self.on_action(Action::FileRename);
+                }
+            }
+            Action::FileShareRow(index) => {
+                if self.ensure_row_selected(index) {
+                    self.on_action(Action::FileShare);
+                }
+            }
+            Action::FileDeleteRow(index) => {
+                if self.ensure_row_selected(index) {
+                    self.on_action(Action::FileDelete);
+                }
+            }
+            Action::FileCopyRow(index) => {
+                if self.ensure_row_selected(index) {
+                    self.on_action(Action::FileCopy);
+                }
+            }
+            Action::FileMoveRow(index) => {
+                if self.ensure_row_selected(index) {
+                    self.on_action(Action::FileMove);
+                }
+            }
+            Action::FileCrossCopyRow(index) => {
+                if self.ensure_row_selected(index) {
+                    self.on_action(Action::FileCrossCopy);
+                }
+            }
+            Action::FileCrossMoveRow(index) => {
+                if self.ensure_row_selected(index) {
+                    self.on_action(Action::FileCrossMove);
+                }
+            }
+            Action::FileCrossDownloadRow(index) => {
+                if self.ensure_row_selected(index) {
+                    self.on_action(Action::FileCrossDownload);
                 }
             }
             Action::FileDir(dir) => {
@@ -1633,11 +2202,18 @@ impl Root {
                     }
                 }
             }
-            Action::FileSelectVisible(select) => {
-                if select {
-                    self.file_selected = self.files.iter().map(|item| item.fs_id).collect();
-                } else {
+            Action::FileToggleSelectAll => {
+                if !self.files.is_empty() && self.file_selected.len() == self.files.len() {
                     self.file_selected.clear();
+                } else {
+                    self.file_selected = self.files.iter().map(|item| item.fs_id).collect();
+                }
+            }
+            Action::FileLoadMore => {
+                if self.file_has_more && !self.file_loading {
+                    let next = self.file_page + 1;
+                    self.file_page = next;
+                    self.load_files_page(next, true);
                 }
             }
             Action::FileNewFolder => {
@@ -1647,11 +2223,17 @@ impl Root {
             }
             Action::FileRename => {
                 let selected = self.selected_files();
-                let mut dialog = DialogState::new(DialogKind::Rename, "重命名");
-                if let Some(item) = selected.first() {
-                    dialog.text1 = item.display_name().to_string();
-                    dialog.text2 = item.path.clone();
+                let Some(item) = selected.first() else {
+                    self.fail("请先选择要重命名的文件");
+                    return;
+                };
+                if item.is_any_encrypted() {
+                    self.fail("暂不支持重命名加密文件或加密文件夹");
+                    return;
                 }
+                let mut dialog = DialogState::new(DialogKind::Rename, "重命名");
+                dialog.text1 = item.display_name().to_string();
+                dialog.text2 = item.path.clone();
                 self.dialog = Some(dialog);
             }
             Action::FileDownload => {
@@ -1666,14 +2248,23 @@ impl Root {
                         json!({
                             "fs_id": item.fs_id,
                             "path": item.path,
-                            "name": item.display_name(),
+                            "name": item.server_filename,
                             "is_dir": item.is_dir(),
-                            "size": item.display_size(),
-                            "original_name": item.original_name,
+                            "size": if item.is_dir() { Value::Null } else { json!(item.size) },
+                            "original_name": if item.is_any_encrypted() {
+                                item.original_name.clone()
+                            } else {
+                                None
+                            },
                         })
                     })
                     .collect();
-                let target = if self.download_target.is_empty() {
+                let target = if self.settings.download_ask_each_time {
+                    match crate::native::pick_folder() {
+                        Some(path) => path.to_string_lossy().to_string(),
+                        None => return,
+                    }
+                } else if self.download_target.is_empty() {
                     self.config
                         .pointer("/download/download_dir")
                         .and_then(Value::as_str)
@@ -1689,7 +2280,11 @@ impl Root {
                 self.op(
                     Method::Post,
                     "/downloads/batch",
-                    Some(json!({ "items": items, "target_dir": target })),
+                    Some(json!({
+                        "items": items,
+                        "target_dir": target,
+                        "conflict_strategy": self.settings.download_conflict,
+                    })),
                     Op {
                         done: "下载任务已创建".into(),
                         refresh: Refresh::Tasks,
@@ -1702,9 +2297,15 @@ impl Root {
                     return;
                 }
                 let mut dialog = DialogState::new(DialogKind::Share, "创建分享");
-                dialog.text1 = "7".into();
+                dialog.choices = vec![
+                    "永久有效".into(),
+                    "1 天".into(),
+                    "7 天".into(),
+                    "30 天".into(),
+                ];
+                dialog.choice = 2; // 默认 7 天
                 dialog.text2 = String::new();
-                dialog.text3 = format!("{} 个项目", self.file_selected.len());
+                dialog.text3 = format!("已选择 {} 个项目", self.file_selected.len());
                 self.dialog = Some(dialog);
             }
             Action::FileDelete => {
@@ -1715,12 +2316,21 @@ impl Root {
                 let count = self.file_selected.len();
                 self.dialog = Some(DialogState::new(DialogKind::ConfirmDeleteFiles, "删除文件"));
                 if let Some(dialog) = self.dialog.as_mut() {
-                    dialog.text1 = format!("将从网盘删除 {count} 个项目，此操作不可撤销。");
+                    dialog.text1 =
+                        format!("将从网盘删除 {count} 个项目，删除后可在百度网盘回收站找回。");
                 }
             }
             kind @ (Action::FileCopy | Action::FileMove) => {
                 if self.selected_files().is_empty() {
                     self.fail("请先选择文件");
+                    return;
+                }
+                if self
+                    .selected_files()
+                    .iter()
+                    .any(|item| item.is_any_encrypted())
+                {
+                    self.fail("暂不支持复制或移动加密文件/文件夹");
                     return;
                 }
                 let moving = matches!(kind, Action::FileMove);
@@ -1740,13 +2350,31 @@ impl Root {
                     self.fail("请先选择文件");
                     return;
                 }
+                if self
+                    .selected_files()
+                    .iter()
+                    .any(|item| item.is_any_encrypted())
+                {
+                    self.fail("暂不支持对加密文件/文件夹执行跨账号操作");
+                    return;
+                }
+                let others = other_accounts(&self.accounts, self.active_uid);
+                if others.is_empty() {
+                    self.fail("跨账号操作需要至少登录两个账号，请先添加其他账号");
+                    return;
+                }
                 let dialog_kind = match kind {
                     Action::FileCrossCopy => DialogKind::CrossCopy,
                     Action::FileCrossMove => DialogKind::CrossMove,
                     _ => DialogKind::CrossDownload,
                 };
-                let mut dialog = DialogState::new(dialog_kind.clone(), "跨账号操作");
-                dialog.choices = other_accounts(&self.accounts, self.active_uid)
+                let title = match kind {
+                    Action::FileCrossCopy => "跨账号复制",
+                    Action::FileCrossMove => "跨账号移动",
+                    _ => "用其他账号下载",
+                };
+                let mut dialog = DialogState::new(dialog_kind.clone(), title);
+                dialog.choices = others
                     .into_iter()
                     .map(|account| format!("{} (UID {})", account.display_name(), account.uid))
                     .collect();
@@ -1767,30 +2395,49 @@ impl Root {
                     self.upload_remote.clone()
                 };
                 dialog.checked = self.upload_encrypt;
-                dialog.checked2 = false;
+                dialog.checked2 = self.settings.upload_skip_rapid_upload;
                 dialog.choice = upload_conflict_index(&self.settings.upload_conflict);
                 dialog.choices = vec![
-                    "智能秒传".into(),
-                    "覆盖".into(),
-                    "保留旧版本".into(),
-                    "跳过".into(),
+                    "智能去重（相同秒传，不同重命名）".into(),
+                    "自动重命名".into(),
+                    "覆盖同名文件".into(),
                 ];
                 self.dialog = Some(dialog);
             }
             Action::LocalOpen(index) => {
-                if let Some(entry) = self.local_entries.get(index) {
+                if let Some(entry) = self.local_entries.get(index).cloned() {
                     if entry.is_dir() {
-                        self.local_path = entry.path.clone();
+                        self.local_path = entry.path;
                         self.invalidate();
                         self.load_local();
+                    } else {
+                        self.on_action(Action::LocalPreview(index));
+                    }
+                }
+            }
+            Action::LocalPreview(index) => {
+                if let Some(entry) = self.local_entries.get(index) {
+                    if entry.is_dir() {
+                        self.on_action(Action::LocalOpen(index));
+                    } else if !crate::native::open_shell_target(&entry.path) {
+                        self.fail(format!("无法打开本地文件：{}", entry.path));
                     }
                 }
             }
             Action::LocalUp => {
                 if !self.local_path.is_empty() {
-                    let path = PathBuf::from(&self.local_path);
-                    if let Some(parent) = path.parent() {
-                        self.local_path = parent.to_string_lossy().to_string();
+                    let current = PathBuf::from(&self.local_path);
+                    let root = PathBuf::from(&self.local_root);
+                    if !self.local_root.is_empty() && current == root {
+                        self.notify("已位于下载根目录");
+                        return;
+                    }
+                    if let Some(parent) = current.parent() {
+                        if !self.local_root.is_empty() && !parent.starts_with(&root) {
+                            self.local_path = self.local_root.clone();
+                        } else {
+                            self.local_path = parent.to_string_lossy().to_string();
+                        }
                         self.invalidate();
                         self.load_local();
                     }
@@ -1803,18 +2450,47 @@ impl Root {
                     }
                 }
             }
-            Action::LocalSelectVisible(select) => {
-                if select {
+            Action::LocalToggleSelectAll => {
+                if !self.local_entries.is_empty()
+                    && self.local_selected.len() == self.local_entries.len()
+                {
+                    self.local_selected.clear();
+                } else {
                     self.local_selected = self
                         .local_entries
                         .iter()
                         .map(|entry| entry.id.clone())
                         .collect();
-                } else {
-                    self.local_selected.clear();
                 }
             }
-            Action::LocalDownload => {
+            Action::LocalSort(field) => {
+                if self.local_sort == field {
+                    self.local_desc = !self.local_desc;
+                } else {
+                    self.local_sort = field;
+                    self.local_desc = false;
+                }
+                self.load_local();
+            }
+            Action::LocalLoadMore => {
+                if self.local_has_more && !self.local_loading {
+                    let next = self.local_page_num + 1;
+                    self.local_page_num = next;
+                    self.load_local_page(next, true);
+                }
+            }
+            Action::LocalDelete => {
+                if self.local_selected.is_empty() {
+                    self.fail("请先选择要删除的本地文件");
+                    return;
+                }
+                let count = self.local_selected.len();
+                let mut dialog =
+                    DialogState::new(DialogKind::ConfirmDeleteLocalFiles, "删除本地文件");
+                dialog.text1 = format!("将永久删除磁盘上的 {count} 个项目，此操作不可撤销。");
+                self.dialog = Some(dialog);
+            }
+            Action::LocalUploadSelected => {
                 let files: Vec<(String, String)> = self
                     .local_entries
                     .iter()
@@ -1826,13 +2502,18 @@ impl Root {
                     })
                     .collect();
                 if files.is_empty() {
-                    self.fail("请选择要上传到网盘的本地文件");
+                    self.fail("请选择要上传到网盘的本地文件（不含目录）");
                     return;
                 }
                 self.op(
                     Method::Post,
                     "/uploads/batch",
-                    Some(json!({ "files": files, "encrypt": self.upload_encrypt })),
+                    Some(json!({
+                        "files": files,
+                        "encrypt": self.upload_encrypt,
+                        "conflict_strategy": self.settings.upload_conflict,
+                        "skip_rapid_upload": self.settings.upload_skip_rapid_upload,
+                    })),
                     Op {
                         done: "上传任务已创建".into(),
                         refresh: Refresh::Tasks,
@@ -1840,6 +2521,17 @@ impl Root {
                 );
             }
             Action::TaskFilterChanged(filter) => self.task_filter = filter,
+            Action::TaskSort(field) => {
+                if self.task_sort == field {
+                    self.task_desc = !self.task_desc;
+                } else {
+                    self.task_sort = field;
+                    self.task_desc = false;
+                }
+                crate::models::sort_tasks_by(&mut self.downloads, &self.task_sort, self.task_desc);
+                crate::models::sort_tasks_by(&mut self.uploads, &self.task_sort, self.task_desc);
+                crate::models::sort_tasks_by(&mut self.transfers, &self.task_sort, self.task_desc);
+            }
             Action::TaskDetail(kind, id) => self.load_task_detail(kind, &id),
             Action::TaskScanCancel(kind, id) => {
                 let (method, path) = match kind {
@@ -1857,10 +2549,11 @@ impl Root {
                 );
             }
             Action::TaskSkipped(kind, id) => {
-                let path = match kind {
-                    TaskKind::Upload => format!("/uploads/{id}/skipped"),
-                    _ => format!("/downloads/folder/{id}/skipped"),
-                };
+                if !matches!(kind, TaskKind::Folder) {
+                    self.fail("仅文件夹下载任务支持查看跳过明细");
+                    return;
+                }
+                let path = format!("/downloads/folder/{id}/skipped");
                 self.task_detail_for = Some(format!("{kind:?}:{id}:skipped"));
                 self.task_detail = None;
                 self.request(
@@ -1894,12 +2587,34 @@ impl Root {
                     );
                 }
             }
-            Action::TaskOpenRemote(kind, id) => {
-                let detail = self
+            Action::TaskOpenLocal(kind, id) => {
+                let path = self
                     .task_for(kind, &id)
-                    .map(|task| task.detail.clone())
-                    .unwrap_or_default();
-                let path = remote_from_detail(&detail);
+                    .map(|task| task.local_path.clone())
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or_else(|| self.download_target.clone());
+                if path.is_empty() {
+                    self.fail("该任务没有本地路径");
+                } else {
+                    self.op(
+                        Method::Post,
+                        "/system/open-folder",
+                        Some(json!({ "path": path })),
+                        Op {
+                            done: "已打开文件所在目录".into(),
+                            refresh: Refresh::None,
+                        },
+                    );
+                }
+            }
+            Action::TaskOpenRemote(kind, id) => {
+                let path = self.task_for(kind, &id).and_then(|task| {
+                    if task.remote_path.starts_with('/') {
+                        Some(task.remote_path.clone())
+                    } else {
+                        remote_from_detail(&task.detail)
+                    }
+                });
                 if let Some(path) = path {
                     self.file_dir = crate::models::parent_path(&path);
                     self.file_searching = false;
@@ -1938,40 +2653,93 @@ impl Root {
                 }
             }
             Action::TaskDelete(kind, id) => {
-                self.dialog = Some(DialogState::new(
-                    DialogKind::ConfirmDeleteTask(kind, id),
-                    "删除任务",
-                ))
+                let mut dialog =
+                    DialogState::new(DialogKind::ConfirmDeleteTask(kind, id), "删除任务");
+                dialog.text1 = "确定删除该任务？".into();
+                dialog.checked = false;
+                self.dialog = Some(dialog);
             }
-            Action::TaskCancelTransfer(id) => self.op(
-                Method::Post,
-                format!("/transfers/{id}/cancel"),
-                None,
-                Op {
-                    done: "已请求取消转存".into(),
-                    refresh: Refresh::Tasks,
-                },
-            ),
-            Action::TaskClearFailed => self.op(
-                Method::Delete,
-                "/downloads/clear/failed",
-                None,
-                Op {
-                    done: "已清理失败任务".into(),
-                    refresh: Refresh::Tasks,
-                },
-            ),
+            Action::TaskCancelTransfer(id) => {
+                let mut dialog =
+                    DialogState::new(DialogKind::ConfirmCancelTransfer(id), "取消转存");
+                dialog.text1 = "确定取消该转存任务？".into();
+                self.dialog = Some(dialog);
+            }
+            Action::TaskClearFailed(kind) => {
+                let mut dialog =
+                    DialogState::new(DialogKind::ConfirmClearFailed(kind), "清除失败任务");
+                dialog.text1 = "确定清除当前列表中的所有失败任务记录？".into();
+                self.dialog = Some(dialog);
+            }
+            Action::TaskClearCompleted(kind) => {
+                let mut dialog =
+                    DialogState::new(DialogKind::ConfirmClearCompleted(kind), "清除已完成任务");
+                dialog.text1 = "确定清除当前列表中的所有已完成任务记录？".into();
+                self.dialog = Some(dialog);
+            }
+            Action::TaskBatchPause(kind) => {
+                let path = match kind {
+                    TaskKind::Upload => "/uploads/batch/pause",
+                    _ => "/downloads/batch/pause",
+                };
+                self.op(
+                    Method::Post,
+                    path,
+                    Some(json!({ "all": true, "uid": self.active_uid })),
+                    Op {
+                        done: "已全部暂停".into(),
+                        refresh: Refresh::Tasks,
+                    },
+                );
+            }
+            Action::TaskBatchResume(kind) => {
+                let path = match kind {
+                    TaskKind::Upload => "/uploads/batch/resume",
+                    _ => "/downloads/batch/resume",
+                };
+                self.op(
+                    Method::Post,
+                    path,
+                    Some(json!({ "all": true, "uid": self.active_uid })),
+                    Op {
+                        done: "已全部继续".into(),
+                        refresh: Refresh::Tasks,
+                    },
+                );
+            }
             Action::TransferAdd => {
                 let mut dialog = DialogState::new(DialogKind::Transfer, "新建转存");
-                dialog.text3 = "/".into();
+                dialog.text3 = if self.page == Page::Files && !self.file_dir.is_empty() {
+                    self.file_dir.clone()
+                } else {
+                    "/".into()
+                };
+                dialog.text4 = self.download_target.clone();
+                dialog.choices = self.account_choices();
+                dialog.choice = self
+                    .accounts
+                    .iter()
+                    .position(|a| Some(a.uid) == self.active_uid)
+                    .unwrap_or(0);
+                dialog.checked = self.settings.transfer_default_behavior == "transfer_and_download";
+                self.dialog = Some(dialog);
+            }
+            Action::ShareDirectAdd => {
+                let mut dialog = DialogState::new(DialogKind::ShareDirectDownload, "分享直下");
+                dialog.text3 = self.download_target.clone();
                 self.dialog = Some(dialog);
             }
             Action::SubscriptionAdd => {
                 let mut dialog = DialogState::new(DialogKind::NewSubscription, "新建分享订阅");
                 dialog.choices = vec!["网盘目标".into(), "本地目标".into(), "网盘 + 本地".into()];
-                dialog.choices2 = vec!["固定间隔".into(), "每日定时".into(), "Cron".into()];
+                dialog.choices2 = vec![
+                    "固定间隔".into(),
+                    "每日定时".into(),
+                    "Cron".into(),
+                    "禁用轮询".into(),
+                ];
                 dialog.choices3 = self.account_choices();
-                dialog.choices4 = vec!["覆盖".into(), "保留旧版本".into(), "跳过".into()];
+                dialog.choices4 = vec!["覆盖".into(), "自动重命名".into(), "跳过".into()];
                 dialog.text4 = "1800".into();
                 dialog.text5 = "/".into();
                 dialog.text6 = self.download_target.clone();
@@ -1990,11 +2758,24 @@ impl Root {
                     dialog.text2 = string_at(sub, "/share_url");
                     dialog.text3 = string_at(sub, "/password");
                     let mode = string_at(sub, "/poll_config/mode");
-                    dialog.choices2 = vec!["固定间隔".into(), "每日定时".into(), "Cron".into()];
-                    dialog.choice2 = match mode.as_str() {
-                        "scheduled" => 1,
-                        "cron" => 2,
-                        _ => 0,
+                    let poll_enabled = sub
+                        .pointer("/poll_config/enabled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
+                    dialog.choices2 = vec![
+                        "固定间隔".into(),
+                        "每日定时".into(),
+                        "Cron".into(),
+                        "禁用轮询".into(),
+                    ];
+                    dialog.choice2 = if !poll_enabled || mode == "disabled" {
+                        3
+                    } else {
+                        match mode.as_str() {
+                            "scheduled" => 1,
+                            "cron" => 2,
+                            _ => 0,
+                        }
                     };
                     dialog.text4 = match mode.as_str() {
                         "scheduled" => format!(
@@ -2055,14 +2836,14 @@ impl Root {
                     dialog.choice3 = target_uid
                         .and_then(|uid| self.accounts.iter().position(|account| account.uid == uid))
                         .unwrap_or(0);
-                    dialog.choices4 = vec!["覆盖".into(), "保留旧版本".into(), "跳过".into()];
+                    dialog.choices4 = vec!["覆盖".into(), "自动重命名".into(), "跳过".into()];
                     dialog.choice4 = match string_at(sub, "/conflict_strategy").as_str() {
-                        "versioned" => 1,
+                        "versioned" | "auto_rename" => 1,
                         "skip" => 2,
                         _ => 0,
                     };
-                    dialog.text7 = join_list(sub.get("include_paths"));
-                    dialog.text8 = join_list(sub.get("exclude_patterns"));
+                    dialog.text7 = join_lines(sub.get("include_paths"));
+                    dialog.text8 = join_lines(sub.get("exclude_patterns"));
                     dialog.checked = sub
                         .get("delete_missing")
                         .and_then(Value::as_bool)
@@ -2072,6 +2853,7 @@ impl Root {
                 }
             }
             Action::SubscriptionRuns(id) => self.load_subscription_runs(&id),
+            Action::SubscriptionRunItems(run_id) => self.load_subscription_run_items(&run_id),
             Action::SubscriptionToggle(id, enabled) => {
                 let command = if enabled { "enable" } else { "disable" };
                 self.op(
@@ -2097,24 +2879,62 @@ impl Root {
                     refresh: Refresh::Subscriptions,
                 },
             ),
+            Action::SubscriptionResume(id) => self.op(
+                Method::Post,
+                format!("/share-sync/subscriptions/{id}/resume"),
+                None,
+                Op {
+                    done: "已清除失效标记并恢复订阅".into(),
+                    refresh: Refresh::Subscriptions,
+                },
+            ),
             Action::SubscriptionDelete(id) => {
                 self.dialog = Some(DialogState::new(
                     DialogKind::ConfirmDeleteSubscription(id),
                     "删除订阅",
                 ))
             }
-            Action::SubscriptionCancelScan(id) => self.op(
-                Method::Post,
-                format!("/share-sync/subscriptions/{id}/cancel-scan"),
-                None,
-                Op {
-                    done: "已取消扫描".into(),
-                    refresh: Refresh::Subscriptions,
-                },
-            ),
+            Action::SubscriptionCancelScan(id) => {
+                let run_id = self
+                    .subscriptions
+                    .iter()
+                    .find(|sub| sub.get("id").and_then(Value::as_str) == Some(id.as_str()))
+                    .and_then(|sub| {
+                        sub.get("active_run_id")
+                            .or_else(|| sub.get("current_run_id"))
+                            .or_else(|| sub.get("last_run_id"))
+                            .and_then(Value::as_str)
+                            .map(ToOwned::to_owned)
+                    })
+                    .or_else(|| {
+                        if self.subscription_runs_for.as_deref() == Some(id.as_str()) {
+                            self.subscription_runs
+                                .first()
+                                .and_then(|run| run.get("id").and_then(Value::as_str))
+                                .map(ToOwned::to_owned)
+                        } else {
+                            None
+                        }
+                    });
+                let Some(run_id) = run_id else {
+                    self.fail("当前订阅没有正在进行的扫描轮次");
+                    return;
+                };
+                self.op(
+                    Method::Post,
+                    format!("/share-sync/subscriptions/{id}/cancel-scan"),
+                    Some(json!({ "run_id": run_id })),
+                    Op {
+                        done: "已请求取消本轮扫描".into(),
+                        refresh: Refresh::Subscriptions,
+                    },
+                );
+            }
             Action::BackupAdd => {
                 let mut dialog = DialogState::new(DialogKind::NewBackup, "新建备份配置");
                 dialog.choices = vec!["上传备份".into(), "下载备份".into(), "双向同步".into()];
+                dialog.choices3 = backup_conflict_choices("upload");
+                dialog.choice3 = 0;
                 dialog.text3 = "/".into();
                 dialog.text4 = "30".into();
                 dialog.text5 = "3000".into();
@@ -2131,59 +2951,26 @@ impl Root {
                     .find(|config| config.get("id").and_then(Value::as_str) == Some(id.as_str()))
                     .cloned()
                 {
+                    let direction = string_at(&config, "/direction");
                     let mut dialog = DialogState::new(DialogKind::EditBackup, "编辑备份配置");
                     dialog.id = id;
                     dialog.text1 = string_at(&config, "/name");
-                    dialog.choice = match string_at(&config, "/direction").as_str() {
-                        "download" => 1,
-                        "sync" => 2,
-                        _ => 0,
-                    };
-                    dialog.choices = vec!["上传备份".into(), "下载备份".into(), "双向同步".into()];
                     dialog.text2 = string_at(&config, "/local_path");
                     dialog.text3 = string_at(&config, "/remote_path");
-                    dialog.text4 = config
-                        .pointer("/poll_config/interval_minutes")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(30)
-                        .to_string();
-                    dialog.text5 = config
-                        .pointer("/watch_config/debounce_ms")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(3000)
-                        .to_string();
-                    dialog.text6 = join_list(config.pointer("/filter_config/include_extensions"));
-                    dialog.text7 = join_list(config.pointer("/filter_config/exclude_extensions"));
-                    dialog.text8 = join_list(config.pointer("/filter_config/exclude_directories"));
-                    dialog.checked = config
-                        .get("watch_config")
-                        .and_then(|value| value.get("enabled"))
-                        .and_then(Value::as_bool)
-                        .unwrap_or(true);
-                    dialog.checked2 = config
-                        .pointer("/poll_config/enabled")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(true);
-                    dialog.choices2 = vec!["固定间隔".into(), "每日定时".into(), "禁用".into()];
-                    dialog.choice2 = match config
-                        .pointer("/poll_config/mode")
-                        .and_then(Value::as_str)
-                        .unwrap_or("interval")
-                    {
-                        "scheduled" => 1,
-                        "disabled" => 2,
-                        _ => 0,
+                    dialog.text4 = direction.clone();
+                    dialog.text6 = match direction.as_str() {
+                        "download" => "下载备份".into(),
+                        "sync" => "双向同步".into(),
+                        _ => "上传备份".into(),
                     };
-                    dialog.choices4 = vec!["不加密".into(), "启用加密".into()];
-                    dialog.choice4 = if config
-                        .get("encrypt_enabled")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                    {
-                        1
-                    } else {
-                        0
+                    dialog.choices3 = backup_conflict_choices(&direction);
+                    let current_strategy = match direction.as_str() {
+                        "download" => string_at(&config, "/download_conflict_strategy"),
+                        "sync" => string_at(&config, "/sync_conflict_strategy"),
+                        _ => string_at(&config, "/upload_conflict_strategy"),
                     };
+                    dialog.choice3 = backup_conflict_index(&direction, &current_strategy);
+                    dialog.text5 = current_strategy;
                     self.dialog = Some(dialog);
                 }
             }
@@ -2273,9 +3060,10 @@ impl Root {
                 );
             }
             Action::CloudAdd => {
-                let mut dialog = DialogState::new(DialogKind::CloudDownload, "离线下载");
+                let mut dialog = DialogState::new(DialogKind::CloudDownload, "添加离线下载");
                 dialog.text2 = "/".into();
-                dialog.checked = true;
+                dialog.text3 = self.download_target.clone();
+                dialog.checked = false;
                 self.dialog = Some(dialog);
             }
             Action::CloudRefresh => self.op(
@@ -2288,59 +3076,18 @@ impl Root {
                 },
             ),
             Action::CloudDetail(id) => self.load_cloud_detail(&id),
-            Action::CloudCancel(id) => self.op(
-                Method::Post,
-                format!("/cloud-dl/tasks/{id}/cancel"),
-                None,
-                Op {
-                    done: "已取消离线任务".into(),
-                    refresh: Refresh::Cloud,
-                },
-            ),
+            Action::CloudCancel(id) => {
+                let mut dialog =
+                    DialogState::new(DialogKind::ConfirmCancelCloud(id), "取消离线任务");
+                dialog.text1 = "确定取消该离线下载任务？".into();
+                self.dialog = Some(dialog);
+            }
             Action::CloudDelete(id) => {
                 if let Ok(uid) = id.parse::<u64>() {
                     self.dialog = Some(DialogState::new(
                         DialogKind::ConfirmDeleteCloud(uid),
                         "删除离线任务",
                     ));
-                }
-            }
-            Action::CloudDownload(id) => {
-                if let Some(task) = self.cloud_tasks.iter().find(|task| {
-                    task.get("task_id")
-                        .and_then(Value::as_i64)
-                        .map(|value| value.to_string())
-                        == Some(id.clone())
-                }) {
-                    let path = task
-                        .get("save_path")
-                        .and_then(Value::as_str)
-                        .unwrap_or("/")
-                        .to_string();
-                    let name = task
-                        .get("task_name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("file");
-                    let target = join_remote(&path, name);
-                    self.op(
-                        Method::Post,
-                        "/downloads/batch",
-                        Some(json!({
-                            "items": [{
-                                "fs_id": 0,
-                                "path": target,
-                                "name": name,
-                                "is_dir": false,
-                                "size": 0,
-                                "original_name": null
-                            }],
-                            "target_dir": self.download_target
-                        })),
-                        Op {
-                            done: "已开始下载到本地".into(),
-                            refresh: Refresh::Tasks,
-                        },
-                    );
                 }
             }
             Action::ShareCopy(index) => {
@@ -2370,11 +3117,33 @@ impl Root {
                     );
                 }
             }
+            Action::ShareDetail(share_id) => {
+                self.request(
+                    Tag::ShareDetailModal(share_id),
+                    Method::Get,
+                    format!("/shares/{share_id}"),
+                    None,
+                );
+            }
+            Action::ShareCancelOne(share_id) => {
+                self.share_selected.clear();
+                self.share_selected.insert(share_id);
+                let mut dialog = DialogState::new(DialogKind::ConfirmCancelShares, "取消分享");
+                dialog.text1 = "确定取消该分享链接？".into();
+                self.dialog = Some(dialog);
+            }
             Action::ShareToggle(index) => {
                 if let Some(record) = self.shares.get(index) {
                     if !self.share_selected.insert(record.share_id) {
                         self.share_selected.remove(&record.share_id);
                     }
+                }
+            }
+            Action::ShareToggleSelectAll => {
+                if !self.shares.is_empty() && self.share_selected.len() == self.shares.len() {
+                    self.share_selected.clear();
+                } else {
+                    self.share_selected = self.shares.iter().map(|s| s.share_id).collect();
                 }
             }
             Action::ShareCancelSelected => {
@@ -2396,13 +3165,39 @@ impl Root {
                     self.fail("请先选择分享");
                     return;
                 }
-                let mut dialog = DialogState::new(DialogKind::Share, "修改有效期");
-                dialog.title = "修改分享有效期（1/3/7/30 天，-1 永久）".into();
-                dialog.text1 = "7".into();
-                dialog.text3 = "expire".into();
+                let active_count = self
+                    .shares
+                    .iter()
+                    .filter(|s| self.share_selected.contains(&s.share_id) && !s.is_dead())
+                    .count();
+                if active_count == 0 {
+                    self.fail("所选分享均已失效或过期，无法修改有效期");
+                    return;
+                }
+                let skipped = self.share_selected.len().saturating_sub(active_count);
+                let mut dialog = DialogState::new(DialogKind::ShareExpire, "修改分享有效期");
+                dialog.choices = vec![
+                    "1 天".into(),
+                    "3 天".into(),
+                    "7 天".into(),
+                    "30 天".into(),
+                    "永久有效".into(),
+                ];
+                dialog.choice = 2; // 默认 7 天
+                dialog.text3 = if skipped > 0 {
+                    format!("将修改 {active_count} 条有效分享（已自动跳过 {skipped} 条失效分享）。")
+                } else {
+                    format!("将修改 {active_count} 条分享的有效期。")
+                };
                 self.dialog = Some(dialog);
             }
             Action::SharePage(delta) => {
+                if delta > 0 && !self.share_has_more {
+                    return;
+                }
+                if delta < 0 && self.share_page <= 1 {
+                    return;
+                }
                 let next = if delta < 0 {
                     self.share_page.saturating_sub(1).max(1)
                 } else {
@@ -2412,64 +3207,101 @@ impl Root {
                 self.load_shares(next);
             }
             Action::SettingsSave => self.save_settings(),
+            Action::SettingsResetRecommended => {
+                let mut dialog =
+                    DialogState::new(DialogKind::ConfirmResetRecommended, "恢复推荐配置");
+                dialog.text1 = "将按当前账号会员等级恢复下载/上传推荐配置，确定继续？".into();
+                self.dialog = Some(dialog);
+            }
+            Action::SettingsCleanupTempDirs => {
+                let mut dialog =
+                    DialogState::new(DialogKind::ConfirmCleanupTempDirs, "清理残留临时目录");
+                dialog.text1 = "将清理网盘中遗留的分享直下临时目录，确定继续？".into();
+                self.dialog = Some(dialog);
+            }
             Action::SettingsPickDownloadDir => {
                 if let Some(path) = crate::native::pick_folder() {
                     self.download_target = path.to_string_lossy().to_string();
-                    self.settings.share_temp_dir = self.settings.share_temp_dir.clone();
                     self.notify("已选择下载目录，保存设置后生效");
                 }
             }
-            Action::SettingsPickShareTemp => {
-                if let Some(path) = crate::native::pick_folder() {
-                    self.settings.share_temp_dir = path.to_string_lossy().to_string();
-                }
-            }
             Action::SettingsTestProxy => {
-                let proxy = self
-                    .config
-                    .pointer("/network/proxy")
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                if proxy.get("proxy_type").and_then(Value::as_str) == Some("none") {
-                    self.fail("请先配置并启用代理");
+                if self.settings.proxy == "none" {
+                    self.fail("请先选择 HTTP 或 SOCKS5 代理类型");
                 } else {
-                    self.op(
+                    self.request(
+                        Tag::ProxyTest,
                         Method::Post,
                         "/proxy/test",
-                        Some(proxy),
-                        Op {
-                            done: "代理测试成功".into(),
-                            refresh: Refresh::None,
-                        },
+                        Some(self.settings.proxy_json()),
                     );
                 }
             }
             Action::SettingsTestNotify => self.request(
-                Tag::Op(Op {
-                    done: "测试通知已发送".into(),
-                    refresh: Refresh::None,
-                }),
+                Tag::NotifyTest,
                 Method::Post,
                 "/config/notification/test",
-                Some(json!({ "config": null })),
+                Some(json!({ "config": self.settings.notification_json() })),
             ),
             Action::EncryptionRefresh => {
                 self.request(Tag::Encryption, Method::Get, "/encryption/status", None)
             }
-            Action::EncryptionGenerate => self.op(
+            Action::EncryptionGenerate => self.request(
+                Tag::EncryptionGenerated,
                 Method::Post,
                 "/encryption/key/generate",
                 Some(json!({ "algorithm": "AES-256-GCM" })),
-                Op {
-                    done: "已生成加密密钥".into(),
-                    refresh: Refresh::None,
-                },
             ),
             Action::EncryptionImport => {
-                self.dialog = Some(DialogState::new(DialogKind::ImportKey, "导入加密密钥"));
+                let mut dialog = DialogState::new(DialogKind::ImportKey, "导入加密密钥");
+                dialog.choices = vec!["AES-256-GCM".into(), "ChaCha20-Poly1305".into()];
+                dialog.choice = 0;
+                self.dialog = Some(dialog);
             }
             Action::EncryptionExport => {
                 self.request(Tag::ExportKey, Method::Get, "/encryption/key/export", None)
+            }
+            Action::EncryptionExportBundle => {
+                let dir = if !self.download_target.trim().is_empty() {
+                    PathBuf::from(&self.download_target)
+                } else {
+                    data_root().join("exports")
+                };
+                let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S");
+                let dest = dir.join(format!("decrypt_bundle_{stamp}.zip"));
+                let id =
+                    self.backend
+                        .download_to_file(Method::Post, "/encryption/export-bundle", dest);
+                self.pending.insert(
+                    id,
+                    Pending {
+                        generation: self.generation,
+                        tag: Tag::ExportBundle,
+                        deadline: None,
+                    },
+                );
+            }
+            Action::EncryptionExportMapping => {
+                self.request(
+                    Tag::ExportJson {
+                        label: "映射数据".into(),
+                        filename: "mapping.json".into(),
+                    },
+                    Method::Get,
+                    "/encryption/export-mapping",
+                    None,
+                );
+            }
+            Action::EncryptionExportKeys => {
+                self.request(
+                    Tag::ExportJson {
+                        label: "密钥配置".into(),
+                        filename: "encryption.json".into(),
+                    },
+                    Method::Get,
+                    "/encryption/export-keys",
+                    None,
+                );
             }
             Action::EncryptionDelete => {
                 self.dialog = Some(DialogState::new(
@@ -2496,12 +3328,17 @@ impl Root {
         let sign = url::form_urlencoded::byte_serialize(qr.sign.as_bytes()).collect::<String>();
         self.qr_polling = true;
         self.qr_next_poll = None;
+        let query = if self.accounts.is_empty() {
+            format!("/auth/qrcode/status?sign={sign}")
+        } else {
+            format!("/auth/qrcode/status?sign={sign}&add=true")
+        };
         self.request_login(
             Tag::QrPoll {
                 attempt: self.qr_attempt,
             },
             Method::Get,
-            format!("/auth/qrcode/status?sign={sign}&add=true"),
+            query,
             None,
         );
     }
@@ -2644,20 +3481,25 @@ impl Root {
         }
         self.upload_remote = remote_dir.to_string();
         self.upload_encrypt = dialog.checked;
-        let conflicts = ["smart_dedup", "overwrite", "versioned", "skip"];
+        let conflicts = ["smart_dedup", "auto_rename", "overwrite"];
         let conflict = conflicts
             .get(dialog.choice)
             .copied()
             .unwrap_or("smart_dedup");
-        let skip_rapid = if dialog.checked2 {
-            Value::Bool(true)
-        } else {
-            Value::Null
-        };
+        let skip_rapid = Value::Bool(dialog.checked2);
         let body = if self.pending_upload_is_folder {
+            let local_folder = &self.pending_uploads[0];
+            let folder_name = Path::new(local_folder)
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .filter(|name| !name.is_empty());
+            let target_remote_folder = match folder_name {
+                Some(name) => join_remote(remote_dir, &name),
+                None => remote_dir.to_string(),
+            };
             json!({
-                "local_folder": self.pending_uploads[0],
-                "remote_folder": remote_dir,
+                "local_folder": local_folder,
+                "remote_folder": target_remote_folder,
                 "encrypt": dialog.checked,
                 "conflict_strategy": conflict,
                 "skip_rapid_upload": skip_rapid,
@@ -2741,6 +3583,31 @@ impl Root {
         );
         set_path(
             &mut config,
+            &["download", "max_retries"],
+            json!(self.settings.download_max_retries.min(10)),
+        );
+        set_path(
+            &mut config,
+            &["download", "ask_each_time"],
+            json!(self.settings.download_ask_each_time),
+        );
+        set_path(
+            &mut config,
+            &["upload", "max_retries"],
+            json!(self.settings.upload_max_retries.min(10)),
+        );
+        set_path(
+            &mut config,
+            &["upload", "skip_hidden_files"],
+            json!(self.settings.upload_skip_hidden_files),
+        );
+        set_path(
+            &mut config,
+            &["upload", "skip_rapid_upload"],
+            json!(self.settings.upload_skip_rapid_upload),
+        );
+        set_path(
+            &mut config,
             &["conflict_strategy", "default_download_strategy"],
             json!(self.settings.download_conflict),
         );
@@ -2751,106 +3618,23 @@ impl Root {
         );
         set_path(
             &mut config,
+            &["transfer", "default_behavior"],
+            json!(self.settings.transfer_default_behavior),
+        );
+        set_path(
+            &mut config,
             &["share_direct_download", "temp_dir"],
             json!(self.settings.share_temp_dir),
         );
         set_path(
             &mut config,
-            &["network", "proxy", "proxy_type"],
-            json!(self.settings.proxy),
+            &["network", "proxy"],
+            self.settings.proxy_json(),
         );
         set_path(
             &mut config,
-            &["network", "proxy", "host"],
-            json!(self.settings.proxy_host.trim()),
-        );
-        set_path(
-            &mut config,
-            &["network", "proxy", "port"],
-            json!(self.settings.proxy_port),
-        );
-        set_path(
-            &mut config,
-            &["network", "proxy", "username"],
-            if self.settings.proxy_username.trim().is_empty() {
-                Value::Null
-            } else {
-                json!(self.settings.proxy_username.trim())
-            },
-        );
-        set_path(
-            &mut config,
-            &["network", "proxy", "password"],
-            if self.settings.proxy_password.is_empty() {
-                Value::Null
-            } else {
-                json!(self.settings.proxy_password)
-            },
-        );
-        set_path(
-            &mut config,
-            &["network", "proxy", "allow_fallback"],
-            json!(self.settings.proxy_allow_fallback),
-        );
-        set_path(
-            &mut config,
-            &["notification", "enabled"],
-            json!(self.settings.notify_enabled),
-        );
-        set_path(
-            &mut config,
-            &["notification", "gotify", "enabled"],
-            json!(self.settings.gotify_enabled),
-        );
-        set_path(
-            &mut config,
-            &["notification", "gotify", "server_url"],
-            json!(self.settings.gotify_server_url.trim()),
-        );
-        set_path(
-            &mut config,
-            &["notification", "gotify", "app_token"],
-            json!(self.settings.gotify_app_token.trim()),
-        );
-        set_path(
-            &mut config,
-            &["notification", "gotify", "priority"],
-            json!(self.settings.gotify_priority.min(10)),
-        );
-        set_path(
-            &mut config,
-            &["notification", "webhook", "enabled"],
-            json!(self.settings.webhook_enabled),
-        );
-        set_path(
-            &mut config,
-            &["notification", "webhook", "url"],
-            json!(self.settings.webhook_url.trim()),
-        );
-        set_path(
-            &mut config,
-            &["notification", "webhook", "method"],
-            json!(self.settings.webhook_method.trim()),
-        );
-        set_path(
-            &mut config,
-            &["notification", "events", "download_completed"],
-            json!(self.settings.notify_download),
-        );
-        set_path(
-            &mut config,
-            &["notification", "events", "transfer_completed"],
-            json!(self.settings.notify_upload),
-        );
-        set_path(
-            &mut config,
-            &["notification", "events", "share_sync_updated"],
-            json!(self.settings.notify_share_sync),
-        );
-        set_path(
-            &mut config,
-            &["notification", "events", "backup_completed"],
-            json!(self.settings.notify_autobackup),
+            &["notification"],
+            self.settings.notification_json(),
         );
         set_path(
             &mut config,
@@ -2876,6 +3660,11 @@ impl Root {
             &mut config,
             &["ui", "highlight_dead_shares"],
             json!(self.settings.ui_highlight_dead_shares),
+        );
+        set_path(
+            &mut config,
+            &["ui", "disable_dead_share_actions"],
+            json!(self.settings.ui_disable_dead_share_actions),
         );
         if !self.download_target.trim().is_empty() {
             set_path(
@@ -2937,17 +3726,21 @@ impl Root {
                         return;
                     }
                 };
+                if name == item.display_name() {
+                    self.dialog = None;
+                    return;
+                }
                 let path = item.path.clone();
                 let id = item.fs_id;
                 self.dialog = None;
-                self.op(
+                self.request(
+                    Tag::FileOp(Op {
+                        done: "重命名成功".into(),
+                        refresh: Refresh::Files,
+                    }),
                     Method::Post,
                     "/files/rename",
                     Some(json!({ "item": { "path": path, "newname": name, "id": id } })),
-                    Op {
-                        done: "重命名成功".into(),
-                        refresh: Refresh::Files,
-                    },
                 );
             }
             DialogKind::Copy | DialogKind::Move => {
@@ -2969,18 +3762,18 @@ impl Root {
                     })
                     .collect();
                 self.dialog = None;
-                self.op(
-                    Method::Post,
-                    if moving { "/files/move" } else { "/files/copy" },
-                    Some(json!({ "items": items })),
-                    Op {
+                self.request(
+                    Tag::FileOp(Op {
                         done: if moving {
                             "移动成功".into()
                         } else {
                             "复制成功".into()
                         },
                         refresh: Refresh::Files,
-                    },
+                    }),
+                    Method::Post,
+                    if moving { "/files/move" } else { "/files/copy" },
+                    Some(json!({ "items": items })),
                 );
             }
             DialogKind::CrossCopy | DialogKind::CrossMove | DialogKind::CrossDownload => {
@@ -3028,36 +3821,70 @@ impl Root {
                 );
             }
             DialogKind::Share => {
-                if dialog.text3 == "expire" {
-                    let days = dialog.text1.trim().parse::<i32>().unwrap_or(7);
-                    let ids: Vec<u64> = self.share_selected.iter().copied().collect();
-                    self.dialog = None;
-                    self.op(
-                        Method::Post,
-                        "/shares/expire",
-                        Some(json!({ "share_ids": ids, "days": days })),
-                        Op {
-                            done: "有效期已修改".into(),
-                            refresh: Refresh::Shares,
-                        },
-                    );
+                // POST /api/v1/shares 要求 period ∈ {0(永久), 1, 7, 30}
+                let periods = [0_i32, 1, 7, 30];
+                let period = periods.get(dialog.choice).copied().unwrap_or(7);
+                let pwd = dialog.text2.trim();
+                if !pwd.is_empty()
+                    && (pwd.len() != 4 || !pwd.chars().all(|c| c.is_ascii_alphanumeric()))
+                {
+                    self.fail("提取码必须为 4 位字母或数字");
+                    return;
+                }
+                let mut body = json!({ "paths": self.selected_file_paths(), "period": period });
+                if !pwd.is_empty() {
+                    body["pwd"] = json!(pwd);
+                }
+                self.dialog = None;
+                self.request(Tag::ShareCreated, Method::Post, "/shares", Some(body));
+            }
+            DialogKind::ShareExpire => {
+                // POST /api/v1/shares/expire 要求 days ∈ {1, 3, 7, 30, -1(永久)}
+                let days_list = [1_i32, 3, 7, 30, -1];
+                let days = days_list.get(dialog.choice).copied().unwrap_or(7);
+                let ids: Vec<u64> = self
+                    .shares
+                    .iter()
+                    .filter(|s| self.share_selected.contains(&s.share_id) && !s.is_dead())
+                    .map(|s| s.share_id)
+                    .collect();
+                if ids.is_empty() {
+                    self.fail("没有可修改有效期的有效分享");
+                    return;
+                }
+                self.dialog = None;
+                self.request(
+                    Tag::ShareExpireResult,
+                    Method::Post,
+                    "/shares/expire",
+                    Some(json!({ "share_ids": ids, "days": days })),
+                );
+            }
+            DialogKind::ShareResult => {
+                let text = if dialog.text2.is_empty() {
+                    dialog.text1.clone()
                 } else {
-                    let period = dialog.text1.trim().parse::<i32>().unwrap_or(7);
-                    let pwd = dialog.text2.trim();
-                    let mut body = json!({ "paths": self.selected_file_paths(), "period": period });
-                    if !pwd.is_empty() {
-                        body["pwd"] = json!(pwd);
-                    }
-                    self.dialog = None;
-                    self.op(
-                        Method::Post,
-                        "/shares",
-                        Some(body),
-                        Op {
-                            done: "分享已创建".into(),
-                            refresh: Refresh::Shares,
-                        },
-                    );
+                    format!(
+                        "链接: {}?pwd={}\n提取码: {}",
+                        dialog.text1, dialog.text2, dialog.text2
+                    )
+                };
+                self.dialog = None;
+                if crate::native::copy_to_clipboard(&text) {
+                    self.notify("已复制分享链接和提取码");
+                } else {
+                    self.fail("无法写入剪贴板");
+                }
+            }
+            DialogKind::UserProfile => {
+                self.dialog = None;
+                self.on_action(Action::Logout);
+            }
+            DialogKind::FilePreview => {
+                let target = dialog.text2.clone();
+                self.dialog = None;
+                if !crate::native::open_shell_target(&target) {
+                    self.fail("无法打开该链接或文件");
                 }
             }
             DialogKind::Transfer => {
@@ -3066,24 +3893,83 @@ impl Root {
                     self.fail("请输入分享链接");
                     return;
                 }
-                if let Err(error) = crate::models::validate_remote_dir(&dialog.text3) {
+                let save_path = if dialog.text3.trim().is_empty() {
+                    "/"
+                } else {
+                    dialog.text3.trim()
+                };
+                if let Err(error) = crate::models::validate_remote_dir(save_path) {
                     self.fail(error);
                     return;
+                }
+                let local_dir = if dialog.text4.trim().is_empty() {
+                    self.download_target.clone()
+                } else {
+                    dialog.text4.trim().to_string()
+                };
+                let target_uid = self
+                    .accounts
+                    .get(dialog.choice)
+                    .map(|a| a.uid)
+                    .or(self.active_uid);
+                let mut body = json!({
+                    "share_url": url,
+                    "save_path": save_path,
+                    "auto_download": dialog.checked,
+                    "local_download_path": if dialog.checked && !local_dir.is_empty() {
+                        Value::String(local_dir)
+                    } else {
+                        Value::Null
+                    },
+                    "owner_uid": target_uid,
+                });
+                if !dialog.text2.trim().is_empty() {
+                    body["password"] = json!(dialog.text2.trim());
                 }
                 self.dialog = None;
                 self.op(
                     Method::Post,
                     "/transfers",
-                    Some(json!({
-                        "share_url": url,
-                        "password": dialog.text2,
-                        "save_path": if dialog.text3.trim().is_empty() { "/" } else { dialog.text3.trim() },
-                        "auto_download": dialog.checked,
-                        "sub_paths": [],
-                        "local_path": self.download_target,
-                    })),
+                    Some(body),
                     Op {
                         done: "转存任务已创建".into(),
+                        refresh: Refresh::Tasks,
+                    },
+                );
+            }
+            DialogKind::ShareDirectDownload => {
+                let url = dialog.text1.trim();
+                if url.is_empty() {
+                    self.fail("请输入分享链接");
+                    return;
+                }
+                let local_dir = if dialog.text3.trim().is_empty() {
+                    self.download_target.clone()
+                } else {
+                    dialog.text3.trim().to_string()
+                };
+                if local_dir.is_empty() {
+                    self.fail("本地下载目录不能为空");
+                    return;
+                }
+                let mut body = json!({
+                    "share_url": url,
+                    "save_path": "",
+                    "auto_download": true,
+                    "is_share_direct_download": true,
+                    "local_download_path": local_dir,
+                    "owner_uid": self.active_uid,
+                });
+                if !dialog.text2.trim().is_empty() {
+                    body["password"] = json!(dialog.text2.trim());
+                }
+                self.dialog = None;
+                self.op(
+                    Method::Post,
+                    "/transfers",
+                    Some(body),
+                    Op {
+                        done: "分享直下任务已创建".into(),
                         refresh: Refresh::Tasks,
                     },
                 );
@@ -3159,7 +4045,7 @@ impl Root {
             }
             DialogKind::EditBackup => {
                 let id = dialog.id.clone();
-                let body = match backup_body(&dialog, false) {
+                let body = match edit_backup_body(&dialog) {
                     Ok(body) => body,
                     Err(error) => {
                         self.fail(error);
@@ -3183,11 +4069,20 @@ impl Root {
                     self.fail("请输入下载链接");
                     return;
                 }
+                let local_dir = if dialog.text3.trim().is_empty() {
+                    self.download_target.clone()
+                } else {
+                    dialog.text3.trim().to_string()
+                };
                 let body = json!({
                     "source_url": url,
                     "save_path": if dialog.text2.trim().is_empty() { "/" } else { dialog.text2.trim() },
                     "auto_download": dialog.checked,
-                    "local_download_path": self.download_target,
+                    "local_download_path": if dialog.checked && !local_dir.is_empty() {
+                        Value::String(local_dir)
+                    } else {
+                        Value::Null
+                    },
                     "ask_download_path": false,
                 });
                 self.dialog = None;
@@ -3207,14 +4102,19 @@ impl Root {
                     self.fail("请输入密钥");
                     return;
                 }
+                let algorithm = if dialog.choice == 1 {
+                    "ChaCha20-Poly1305"
+                } else {
+                    "AES-256-GCM"
+                };
                 self.dialog = None;
                 self.op(
                     Method::Post,
                     "/encryption/key/import",
-                    Some(json!({ "key": key, "algorithm": "AES-256-GCM" })),
+                    Some(json!({ "key": key, "algorithm": algorithm })),
                     Op {
                         done: "密钥已导入".into(),
-                        refresh: Refresh::None,
+                        refresh: Refresh::Everything,
                     },
                 );
             }
@@ -3231,11 +4131,33 @@ impl Root {
                     },
                 );
             }
+            DialogKind::ConfirmDeleteLocalFiles => {
+                let paths: Vec<String> = self
+                    .local_entries
+                    .iter()
+                    .filter(|entry| self.local_selected.contains(&entry.id))
+                    .map(|entry| entry.path.clone())
+                    .collect();
+                self.dialog = None;
+                if paths.is_empty() {
+                    return;
+                }
+                self.op(
+                    Method::Post,
+                    "/local-files/delete",
+                    Some(json!({ "paths": paths })),
+                    Op {
+                        done: "本地文件已删除".into(),
+                        refresh: Refresh::Everything,
+                    },
+                );
+            }
             DialogKind::ConfirmDeleteAccount(uid) => {
+                let force = dialog.checked;
                 self.dialog = None;
                 self.op(
                     Method::Delete,
-                    format!("/accounts/{uid}"),
+                    format!("/accounts/{uid}?force={force}"),
                     None,
                     Op {
                         done: "账号已删除".into(),
@@ -3257,11 +4179,14 @@ impl Root {
                 );
             }
             DialogKind::ConfirmDeleteTask(kind, id) => {
+                let delete_files = dialog.checked;
                 let path = match kind {
-                    TaskKind::Download => format!("/downloads/{id}"),
+                    TaskKind::Download => format!("/downloads/{id}?delete_file={delete_files}"),
                     TaskKind::Upload => format!("/uploads/{id}"),
                     TaskKind::Transfer => format!("/transfers/{id}"),
-                    TaskKind::Folder => format!("/downloads/folder/{id}"),
+                    TaskKind::Folder => {
+                        format!("/downloads/folder/{id}?delete_files={delete_files}")
+                    }
                 };
                 self.dialog = None;
                 self.op(
@@ -3271,6 +4196,166 @@ impl Root {
                     Op {
                         done: "任务已删除".into(),
                         refresh: Refresh::Tasks,
+                    },
+                );
+            }
+            DialogKind::ConfirmCancelTransfer(id) => {
+                self.dialog = None;
+                self.op(
+                    Method::Post,
+                    format!("/transfers/{id}/cancel"),
+                    None,
+                    Op {
+                        done: "已请求取消转存".into(),
+                        refresh: Refresh::Tasks,
+                    },
+                );
+            }
+            DialogKind::ConfirmCancelCloud(id) => {
+                self.dialog = None;
+                self.op(
+                    Method::Post,
+                    format!("/cloud-dl/tasks/{id}/cancel"),
+                    None,
+                    Op {
+                        done: "已取消离线任务".into(),
+                        refresh: Refresh::Cloud,
+                    },
+                );
+            }
+            DialogKind::ConfirmClearFailed(kind) => {
+                self.dialog = None;
+                let uid_query = self
+                    .active_uid
+                    .map(|uid| format!("?uid={uid}"))
+                    .unwrap_or_default();
+                match kind {
+                    TaskKind::Download | TaskKind::Folder => self.op(
+                        Method::Delete,
+                        format!("/downloads/clear/failed{uid_query}"),
+                        None,
+                        Op {
+                            done: "已清除失败的下载任务".into(),
+                            refresh: Refresh::Tasks,
+                        },
+                    ),
+                    TaskKind::Upload => self.op(
+                        Method::Post,
+                        format!("/uploads/clear/failed{uid_query}"),
+                        None,
+                        Op {
+                            done: "已清除失败的上传任务".into(),
+                            refresh: Refresh::Tasks,
+                        },
+                    ),
+                    TaskKind::Transfer => {
+                        let ids: Vec<String> = self
+                            .transfers
+                            .iter()
+                            .filter(|t| is_failed_status(&t.status))
+                            .map(|t| t.id.clone())
+                            .collect();
+                        if ids.is_empty() {
+                            self.notify("没有可清除的失败转存任务");
+                        } else {
+                            for id in ids {
+                                self.op(
+                                    Method::Delete,
+                                    format!("/transfers/{id}"),
+                                    None,
+                                    Op {
+                                        done: "已清除失败的转存任务".into(),
+                                        refresh: Refresh::Tasks,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            DialogKind::ConfirmClearCompleted(kind) => {
+                self.dialog = None;
+                let uid_query = self
+                    .active_uid
+                    .map(|uid| format!("?uid={uid}"))
+                    .unwrap_or_default();
+                match kind {
+                    TaskKind::Download | TaskKind::Folder => self.op(
+                        Method::Delete,
+                        format!("/downloads/clear/completed{uid_query}"),
+                        None,
+                        Op {
+                            done: "已清除已完成的下载任务".into(),
+                            refresh: Refresh::Tasks,
+                        },
+                    ),
+                    TaskKind::Upload => self.op(
+                        Method::Post,
+                        format!("/uploads/clear/completed{uid_query}"),
+                        None,
+                        Op {
+                            done: "已清除已完成的上传任务".into(),
+                            refresh: Refresh::Tasks,
+                        },
+                    ),
+                    TaskKind::Transfer => {
+                        let ids: Vec<String> = self
+                            .transfers
+                            .iter()
+                            .filter(|t| is_completed_status(&t.status))
+                            .map(|t| t.id.clone())
+                            .collect();
+                        if ids.is_empty() {
+                            self.notify("没有可清除的已完成转存任务");
+                        } else {
+                            for id in ids {
+                                self.op(
+                                    Method::Delete,
+                                    format!("/transfers/{id}"),
+                                    None,
+                                    Op {
+                                        done: "已清除已完成的转存任务".into(),
+                                        refresh: Refresh::Tasks,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            DialogKind::ConfirmResetRecommended => {
+                self.dialog = None;
+                self.op(
+                    Method::Post,
+                    "/config/reset",
+                    Some(json!({})),
+                    Op {
+                        done: "已恢复推荐配置".into(),
+                        refresh: Refresh::Config,
+                    },
+                );
+            }
+            DialogKind::ConfirmCleanupTempDirs => {
+                self.dialog = None;
+                self.op(
+                    Method::Post,
+                    "/transfers/cleanup",
+                    Some(json!({})),
+                    Op {
+                        done: "已清理残留临时目录".into(),
+                        refresh: Refresh::None,
+                    },
+                );
+            }
+            DialogKind::ConfirmLogout => {
+                self.dialog = None;
+                self.op(
+                    Method::Post,
+                    "/auth/logout",
+                    Some(json!({})),
+                    Op {
+                        done: "已退出当前账号".into(),
+                        refresh: Refresh::Everything,
                     },
                 );
             }
@@ -3342,7 +4427,7 @@ impl Root {
                     None,
                     Op {
                         done: "加密密钥已删除".into(),
-                        refresh: Refresh::None,
+                        refresh: Refresh::Everything,
                     },
                 );
             }
@@ -3374,6 +4459,11 @@ impl Component for Root {
             config: Value::Null,
             settings: crate::models::SettingsForm::default(),
             encryption: Value::Null,
+            budget: Value::Null,
+            backup_status: Value::Null,
+            watch_capability: Value::Null,
+            proxy_status: Value::Null,
+            remembered_dirs: HashMap::new(),
             socket_connected: false,
             socket_dirty: false,
             notice: None,
@@ -3392,6 +4482,7 @@ impl Component for Root {
             qr_status: "可使用百度 App 扫码登录".into(),
             qr_next_poll: None,
             file_dir: "/".into(),
+            file_page: 1,
             file_search: String::new(),
             file_searching: false,
             files: Vec::new(),
@@ -3402,7 +4493,11 @@ impl Component for Root {
             file_desc: false,
             file_loading: false,
             file_error: None,
+            local_root: String::new(),
             local_path: String::new(),
+            local_page_num: 0,
+            local_sort: "name".into(),
+            local_desc: false,
             local_entries: Vec::new(),
             local_selected: HashSet::new(),
             local_loading: false,
@@ -3417,11 +4512,15 @@ impl Component for Root {
             uploads: Vec::new(),
             transfers: Vec::new(),
             task_filter: TaskFilter::All,
+            task_sort: "status".into(),
+            task_desc: false,
             tasks_error: None,
             subscriptions: Vec::new(),
             subscription_runs: Vec::new(),
             subscription_runs_for: None,
             subscription_run_filter: String::new(),
+            subscription_run_items: Vec::new(),
+            subscription_run_items_for: None,
             backups: Vec::new(),
             backup_tasks: Vec::new(),
             selected_backup: None,
@@ -3432,6 +4531,8 @@ impl Component for Root {
             cloud_detail_for: None,
             shares: Vec::new(),
             share_page: 1,
+            share_total: 0,
+            share_count: 0,
             share_has_more: false,
             share_selected: HashSet::new(),
             dialog: None,
@@ -3449,15 +4550,32 @@ impl Component for Root {
             Message::Poll => {
                 self.poll_backend();
                 self.poll_ticks = self.poll_ticks.wrapping_add(1);
-                self.poll_timer =
-                    Some(context.set_timeout(Duration::from_millis(220), Message::Poll));
+                let next_delay = if !self.pending.is_empty() {
+                    Duration::from_millis(50)
+                } else {
+                    Duration::from_millis(250)
+                };
+                self.poll_timer = Some(context.set_timeout(next_delay, Message::Poll));
             }
             Message::Action(action) => self.on_action(action),
             Message::SetText(field, text) => match field {
                 Field::Cookie => self.cookie_input = text,
                 Field::FileSearch => self.file_search = text,
                 Field::SubscriptionRunFilter => self.subscription_run_filter = text,
-                Field::Dialog1 => set_dialog_text(&mut self.dialog, 1, text),
+                Field::Dialog1 => {
+                    if let Some(dialog) = self.dialog.as_mut() {
+                        if matches!(
+                            dialog.kind,
+                            DialogKind::Transfer | DialogKind::ShareDirectDownload
+                        ) && dialog.text2.trim().is_empty()
+                        {
+                            if let Some(pwd) = extract_share_password(&text) {
+                                dialog.text2 = pwd;
+                            }
+                        }
+                    }
+                    set_dialog_text(&mut self.dialog, 1, text);
+                }
                 Field::Dialog2 => set_dialog_text(&mut self.dialog, 2, text),
                 Field::Dialog3 => set_dialog_text(&mut self.dialog, 3, text),
                 Field::Dialog4 => set_dialog_text(&mut self.dialog, 4, text),
@@ -3471,6 +4589,15 @@ impl Component for Root {
                 Field::Setting(setting) => apply_setting_text(&mut self.settings, setting, &text),
             },
             Message::SetBool(field, value) => match field {
+                Field::Setting(SettingField::DownloadAskEachTime) => {
+                    self.settings.download_ask_each_time = value
+                }
+                Field::Setting(SettingField::UploadSkipHidden) => {
+                    self.settings.upload_skip_hidden_files = value
+                }
+                Field::Setting(SettingField::UploadSkipRapid) => {
+                    self.settings.upload_skip_rapid_upload = value
+                }
                 Field::Setting(SettingField::NotifyEnabled) => self.settings.notify_enabled = value,
                 Field::Setting(SettingField::ProxyFallback) => {
                     self.settings.proxy_allow_fallback = value
@@ -3482,12 +4609,29 @@ impl Component for Root {
                 Field::Setting(SettingField::NotifyDownload) => {
                     self.settings.notify_download = value
                 }
-                Field::Setting(SettingField::NotifyUpload) => self.settings.notify_upload = value,
+                Field::Setting(SettingField::NotifyDownloadFailed) => {
+                    self.settings.notify_download_failed = value
+                }
+                Field::Setting(SettingField::NotifyTransfer) => {
+                    self.settings.notify_transfer = value
+                }
+                Field::Setting(SettingField::NotifyTransferFailed) => {
+                    self.settings.notify_transfer_failed = value
+                }
                 Field::Setting(SettingField::NotifyShareSync) => {
                     self.settings.notify_share_sync = value
                 }
+                Field::Setting(SettingField::NotifyShareSyncFailed) => {
+                    self.settings.notify_share_sync_failed = value
+                }
+                Field::Setting(SettingField::NotifyShareSyncLinkInvalid) => {
+                    self.settings.notify_share_sync_link_invalid = value
+                }
                 Field::Setting(SettingField::NotifyAutobackup) => {
                     self.settings.notify_autobackup = value
+                }
+                Field::Setting(SettingField::NotifyAutobackupFailed) => {
+                    self.settings.notify_autobackup_failed = value
                 }
                 Field::Setting(SettingField::UiRememberPath) => {
                     self.settings.ui_remember_path = value
@@ -3495,6 +4639,9 @@ impl Component for Root {
                 Field::Setting(SettingField::UiQuickBar) => self.settings.ui_quick_bar = value,
                 Field::Setting(SettingField::UiHighlightDead) => {
                     self.settings.ui_highlight_dead_shares = value
+                }
+                Field::Setting(SettingField::UiDisableDeadShareActions) => {
+                    self.settings.ui_disable_dead_share_actions = value
                 }
                 Field::DialogBool2 => {
                     if let Some(dialog) = self.dialog.as_mut() {
@@ -3509,16 +4656,22 @@ impl Component for Root {
             },
             Message::SetChoice(field, value) => match field {
                 Field::Setting(SettingField::DownloadConflict) => {
-                    self.settings.download_conflict = ["overwrite", "versioned", "skip"]
+                    self.settings.download_conflict = ["overwrite", "auto_rename", "skip"]
                         .get(value)
                         .unwrap_or(&"overwrite")
                         .to_string()
                 }
                 Field::Setting(SettingField::UploadConflict) => {
-                    self.settings.upload_conflict =
-                        ["smart_dedup", "overwrite", "versioned", "skip"]
+                    self.settings.upload_conflict = ["smart_dedup", "auto_rename", "overwrite"]
+                        .get(value)
+                        .unwrap_or(&"smart_dedup")
+                        .to_string()
+                }
+                Field::Setting(SettingField::TransferDefaultBehavior) => {
+                    self.settings.transfer_default_behavior =
+                        ["transfer_only", "transfer_and_download"]
                             .get(value)
-                            .unwrap_or(&"smart_dedup")
+                            .unwrap_or(&"transfer_only")
                             .to_string()
                 }
                 Field::Setting(SettingField::ProxyType) => {
@@ -3551,6 +4704,15 @@ impl Component for Root {
                 _ => {
                     if let Some(dialog) = self.dialog.as_mut() {
                         dialog.choice = value;
+                        if dialog.kind == DialogKind::NewBackup {
+                            let dir = match value {
+                                1 => "download",
+                                2 => "sync",
+                                _ => "upload",
+                            };
+                            dialog.choices3 = backup_conflict_choices(dir);
+                            dialog.choice3 = 0;
+                        }
                     }
                 }
             },
@@ -3569,12 +4731,14 @@ impl Component for Root {
         let body = if self.startup_error.is_some() || matches!(self.sidecar, SidecarState::Failed) {
             diagnostic_view(self)
         } else if self.accounts.is_empty() || self.page == Page::Login {
-            crate::pages::login_view(self, context)
+            ScrollView::new()
+                .content(crate::pages::login_view(self, context))
+                .into()
         } else {
             crate::pages::main_view(self, context)
         };
 
-        let frame = context.window_frame("BaiduPCS-Rust", body);
+        let frame = context.window_frame("BaiduPCS-WinUI", body);
         if let Some(dialog) = &self.dialog {
             frame.content_dialog(crate::dialogs::render(self, dialog, context))
         } else {
@@ -3604,11 +4768,16 @@ fn apply_setting_text(settings: &mut crate::models::SettingsForm, field: Setting
         SettingField::DownloadThreads => settings.download_threads = number as usize,
         SettingField::DownloadChunk => settings.download_chunk_mb = number,
         SettingField::DownloadConcurrent => settings.download_concurrent = number as usize,
+        SettingField::DownloadMaxRetries => settings.download_max_retries = number.min(10) as u32,
         SettingField::UploadThreads => settings.upload_threads = number as usize,
         SettingField::UploadChunk => settings.upload_chunk_mb = number,
         SettingField::UploadConcurrent => settings.upload_concurrent = number as usize,
+        SettingField::UploadMaxRetries => settings.upload_max_retries = number.min(10) as u32,
         SettingField::DownloadConflict => settings.download_conflict = text.to_string(),
         SettingField::UploadConflict => settings.upload_conflict = text.to_string(),
+        SettingField::TransferDefaultBehavior => {
+            settings.transfer_default_behavior = text.to_string()
+        }
         SettingField::ShareTempDir => settings.share_temp_dir = text.to_string(),
         SettingField::ProxyType => settings.proxy = text.to_string(),
         SettingField::ProxyHost => settings.proxy_host = text.to_string(),
@@ -3620,23 +4789,39 @@ fn apply_setting_text(settings: &mut crate::models::SettingsForm, field: Setting
         SettingField::GotifyPriority => settings.gotify_priority = number.min(10),
         SettingField::WebhookUrl => settings.webhook_url = text.to_string(),
         SettingField::WebhookMethod => settings.webhook_method = text.to_string(),
+        SettingField::WebhookContentType => settings.webhook_content_type = text.to_string(),
+        SettingField::WebhookBodyTemplate => settings.webhook_body_template = text.to_string(),
+        SettingField::WebhookTimeout => settings.webhook_timeout_secs = number.clamp(1, 60),
+        SettingField::WebhookHeaders => settings.webhook_headers_text = text.to_string(),
+        SettingField::NotifyFileListLimit => {
+            settings.notify_share_sync_file_list_limit = number.min(50) as u32
+        }
         SettingField::ExcludePresets => {
-            settings.exclude_preset_rules = split_rules(text);
+            settings.exclude_preset_rules = split_lines(text);
         }
         SettingField::ExcludeRegexPresets => {
-            settings.exclude_regex_preset_rules = split_rules(text);
+            settings.exclude_regex_preset_rules = split_lines(text);
         }
-        SettingField::ProxyFallback
+        SettingField::DownloadAskEachTime
+        | SettingField::UploadSkipHidden
+        | SettingField::UploadSkipRapid
+        | SettingField::ProxyFallback
         | SettingField::NotifyEnabled
         | SettingField::GotifyEnabled
         | SettingField::WebhookEnabled
         | SettingField::NotifyDownload
-        | SettingField::NotifyUpload
+        | SettingField::NotifyDownloadFailed
+        | SettingField::NotifyTransfer
+        | SettingField::NotifyTransferFailed
         | SettingField::NotifyShareSync
+        | SettingField::NotifyShareSyncFailed
+        | SettingField::NotifyShareSyncLinkInvalid
         | SettingField::NotifyAutobackup
+        | SettingField::NotifyAutobackupFailed
         | SettingField::UiRememberPath
         | SettingField::UiQuickBar
-        | SettingField::UiHighlightDead => {}
+        | SettingField::UiHighlightDead
+        | SettingField::UiDisableDeadShareActions => {}
     }
 }
 
@@ -3726,13 +4911,44 @@ pub fn is_active(status: &str) -> bool {
     matches!(
         status,
         "pending"
+            | "waiting"
+            | "queued"
             | "downloading"
             | "uploading"
-            | "paused"
             | "scanning"
             | "transferring"
-            | "waiting"
+            | "checking_share"
+            | "cleaning"
+            | "encrypting"
+            | "decrypting"
+            | "checking_rapid"
             | "running"
+    )
+}
+
+pub fn is_pausable(status: &str) -> bool {
+    matches!(status, "downloading" | "uploading" | "scanning")
+}
+
+pub fn is_resumable(status: &str) -> bool {
+    matches!(status, "paused" | "failed" | "error")
+}
+
+pub fn is_waiting_status(status: &str) -> bool {
+    matches!(status, "pending" | "waiting" | "queued" | "paused")
+}
+
+pub fn is_completed_status(status: &str) -> bool {
+    matches!(
+        status,
+        "completed" | "finished" | "success" | "transferred" | "rapid_upload_success"
+    )
+}
+
+pub fn is_failed_status(status: &str) -> bool {
+    matches!(
+        status,
+        "failed" | "error" | "transfer_failed" | "download_failed"
     )
 }
 
@@ -3747,10 +4963,68 @@ pub fn join_remote(dir: &str, name: &str) -> String {
 
 pub fn upload_conflict_index(value: &str) -> usize {
     match value {
-        "smart_dedup" => 0,
-        "overwrite" => 1,
-        "versioned" | "auto_rename" => 2,
-        _ => 3,
+        "auto_rename" | "versioned" => 1,
+        "overwrite" => 2,
+        _ => 0,
+    }
+}
+
+pub fn backup_conflict_choices(direction: &str) -> Vec<String> {
+    match direction {
+        "download" => vec![
+            "覆盖 (overwrite)".into(),
+            "跳过 (skip)".into(),
+            "自动重命名 (auto_rename)".into(),
+        ],
+        "sync" => vec![
+            "较新优先 (newer_wins)".into(),
+            "本地优先 (local_wins)".into(),
+            "网盘优先 (remote_wins)".into(),
+            "保留双方 (keep_both)".into(),
+        ],
+        _ => vec![
+            "智能去重 (smart_dedup)".into(),
+            "自动重命名 (auto_rename)".into(),
+            "覆盖 (overwrite)".into(),
+        ],
+    }
+}
+
+pub fn backup_conflict_index(direction: &str, value: &str) -> usize {
+    match direction {
+        "download" => match value {
+            "skip" => 1,
+            "auto_rename" => 2,
+            _ => 0,
+        },
+        "sync" => match value {
+            "local_wins" => 1,
+            "remote_wins" => 2,
+            "keep_both" => 3,
+            _ => 0,
+        },
+        _ => match value {
+            "auto_rename" => 1,
+            "overwrite" => 2,
+            _ => 0,
+        },
+    }
+}
+
+pub fn backup_conflict_value(direction: &str, index: usize) -> &'static str {
+    match direction {
+        "download" => ["overwrite", "skip", "auto_rename"]
+            .get(index)
+            .copied()
+            .unwrap_or("overwrite"),
+        "sync" => ["newer_wins", "local_wins", "remote_wins", "keep_both"]
+            .get(index)
+            .copied()
+            .unwrap_or("newer_wins"),
+        _ => ["smart_dedup", "auto_rename", "overwrite"]
+            .get(index)
+            .copied()
+            .unwrap_or("smart_dedup"),
     }
 }
 
@@ -3762,7 +5036,7 @@ pub fn string_at(value: &Value, pointer: &str) -> String {
         .to_string()
 }
 
-pub fn join_list(value: Option<&Value>) -> String {
+pub fn join_lines(value: Option<&Value>) -> String {
     value
         .and_then(Value::as_array)
         .map(|items| {
@@ -3770,7 +5044,7 @@ pub fn join_list(value: Option<&Value>) -> String {
                 .iter()
                 .filter_map(Value::as_str)
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join("\n")
         })
         .unwrap_or_default()
 }
@@ -3823,17 +5097,20 @@ fn subscription_body(
     }
     let poll_config = match dialog.choice2 {
         1 => {
-            let (hour, minute) = dialog
-                .text4
-                .trim()
-                .split_once(':')
-                .and_then(|(hour, minute)| {
-                    Some((
-                        hour.trim().parse::<u32>().ok()?,
-                        minute.trim().parse::<u32>().ok()?,
-                    ))
-                })
-                .unwrap_or((3, 0));
+            let Some((hour, minute)) =
+                dialog
+                    .text4
+                    .trim()
+                    .split_once(':')
+                    .and_then(|(hour, minute)| {
+                        Some((
+                            hour.trim().parse::<u32>().ok()?,
+                            minute.trim().parse::<u32>().ok()?,
+                        ))
+                    })
+            else {
+                return Err("每日定时格式应为 HH:MM".into());
+            };
             if hour > 23 || minute > 59 {
                 return Err("每日定时格式应为 HH:MM".into());
             }
@@ -3856,6 +5133,13 @@ fn subscription_body(
                 "cron_expr": dialog.text4.trim(),
             })
         }
+        3 => {
+            json!({
+                "enabled": false,
+                "mode": "disabled",
+                "interval_secs": 1800,
+            })
+        }
         _ => {
             let interval = crate::models::validate_interval(&dialog.text4)?;
             json!({
@@ -3865,12 +5149,12 @@ fn subscription_body(
             })
         }
     };
-    let conflict = ["overwrite", "versioned", "skip"]
+    let conflict = ["overwrite", "auto_rename", "skip"]
         .get(dialog.choice4)
         .copied()
         .unwrap_or("overwrite");
-    let include_paths: Vec<String> = split_rules(&dialog.text7);
-    let exclude_patterns: Vec<String> = split_rules(&dialog.text8);
+    let include_paths: Vec<String> = split_lines(&dialog.text7);
+    let exclude_patterns: Vec<String> = split_lines(&dialog.text8);
     let mut body = json!({
         "name": name,
         "share_url": url,
@@ -3885,6 +5169,9 @@ fn subscription_body(
     });
     if !dialog.text3.trim().is_empty() {
         body["password"] = json!(dialog.text3.trim());
+    } else if dialog.kind == DialogKind::EditSubscription {
+        // 编辑时允许清空已有提取码
+        body["password"] = Value::Null;
     }
     Ok(body)
 }
@@ -3923,13 +5210,14 @@ fn backup_body(dialog: &DialogState, create: bool) -> Result<Value, String> {
         "schedule_hour": 3,
         "schedule_minute": 0,
     });
-    let body = json!({
+    let chosen_strategy = backup_conflict_value(direction, dialog.choice3);
+    let mut body = json!({
         "name": name,
         "local_path": local_path,
         "remote_path": remote_path,
         "direction": direction,
         "watch_config": {
-            "enabled": dialog.checked,
+            "enabled": dialog.checked && direction != "download",
             "debounce_ms": debounce,
         },
         "poll_config": poll_config,
@@ -3940,15 +5228,33 @@ fn backup_body(dialog: &DialogState, create: bool) -> Result<Value, String> {
             "max_file_size": 0,
             "min_file_size": 0,
         },
-        "encrypt_enabled": dialog.choice4 == 1,
-        "upload_conflict_strategy": "smart_dedup",
-        "download_conflict_strategy": "overwrite",
-        "sync_conflict_strategy": "newer_wins",
+        "encrypt_enabled": dialog.choice4 == 1 && direction != "sync",
     });
+    match direction {
+        "download" => body["download_conflict_strategy"] = json!(chosen_strategy),
+        "sync" => body["sync_conflict_strategy"] = json!(chosen_strategy),
+        _ => body["upload_conflict_strategy"] = json!(chosen_strategy),
+    }
     if create {
-        let mut body = body;
         body["enabled"] = json!(true);
-        return Ok(body);
+    }
+    Ok(body)
+}
+
+fn edit_backup_body(dialog: &DialogState) -> Result<Value, String> {
+    let name = dialog.text1.trim();
+    if name.is_empty() {
+        return Err("配置名称不能为空".into());
+    }
+    let direction = dialog.text4.as_str();
+    let new_strategy = backup_conflict_value(direction, dialog.choice3);
+    let mut body = json!({ "name": name });
+    if new_strategy != dialog.text5 {
+        match direction {
+            "download" => body["download_conflict_strategy"] = json!(new_strategy),
+            "sync" => body["sync_conflict_strategy"] = json!(new_strategy),
+            _ => body["upload_conflict_strategy"] = json!(new_strategy),
+        }
     }
     Ok(body)
 }
@@ -4110,6 +5416,7 @@ fn diagnostic_view(root: &Root) -> View {
                     "可关闭应用后检查日志、安装目录中的 Sidecar 与数据目录权限，再重新启动。",
                 ),
                 Button::new().content("重试启动").on_click(move || {
+                    crate::native::release_single_instance();
                     let _ = std::process::Command::new(std::env::current_exe().unwrap_or_default())
                         .spawn();
                     std::process::exit(0);
@@ -4142,7 +5449,7 @@ mod tests {
         dialog.text4 = "1800".into();
         dialog.text5 = "/同步".into();
         dialog.text6 = "C:\\sync".into();
-        dialog.text7 = "/a, /b\n/c".into();
+        dialog.text7 = "/a\n/b\n/c".into();
         dialog.text8 = "*.tmp\nnode_modules".into();
         dialog
     }
@@ -4205,7 +5512,8 @@ mod tests {
             body["filter_config"]["include_extensions"],
             json!(["txt", "md"])
         );
-        assert_eq!(body["encrypt_enabled"], true);
+        // 双向同步不支持加密，自动保护为 false
+        assert_eq!(body["encrypt_enabled"], false);
         assert_eq!(body["enabled"], true);
 
         let mut invalid = dialog.clone();

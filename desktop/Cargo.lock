@@ -30,8 +30,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
-name = "baidupcs-desktop"
-version = "0.26.1219"
+name = "baidupcs-winui"
+version = "0.26.1226"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

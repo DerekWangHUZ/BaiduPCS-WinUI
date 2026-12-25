@@ -12,8 +12,8 @@ fn main() {
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
                 None,
-                &windows::core::HSTRING::from(format!("BaiduPCS 无法启动。\n\n{error:#}")),
-                &windows::core::HSTRING::from("BaiduPCS-Rust"),
+                &windows::core::HSTRING::from(format!("BaiduPCS-WinUI 无法启动。\n\n{error:#}")),
+                &windows::core::HSTRING::from("BaiduPCS-WinUI"),
                 windows::Win32::UI::WindowsAndMessaging::MB_OK
                     | windows::Win32::UI::WindowsAndMessaging::MB_ICONERROR,
             );

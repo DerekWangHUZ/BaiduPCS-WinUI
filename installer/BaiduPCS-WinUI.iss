@@ -1,10 +1,10 @@
-#define AppName "BaiduPCS-Rust"
+#define AppName "BaiduPCS-WinUI"
 #ifndef ProductVersion
-#define ProductVersion "0.26.1219.0"
+#define ProductVersion "0.26.1226.0"
 #endif
 #define AppVersion ProductVersion
-#define AppPublisher "BaiduPCS-Rust contributors"
-#define AppExeName "BaiduPCS.exe"
+#define AppPublisher "BaiduPCS-WinUI contributors"
+#define AppExeName "BaiduPCS-WinUI.exe"
 #define StageDir "..\dist\stage"
 #ifndef BuildTag
 #define BuildTag "dev"
@@ -20,7 +20,7 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\dist
-OutputBaseFilename=BaiduPCS-Rust-Setup-{#AppVersion}-{#BuildTag}-x64
+OutputBaseFilename=BaiduPCS-WinUI-x64-Setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -29,12 +29,12 @@ UninstallDisplayIcon={app}\{#AppExeName}
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
-CloseApplicationsFilter={#AppExeName},baidu-netdisk-rust.exe
+CloseApplicationsFilter={#AppExeName},BaiduPCS.exe,baidu-netdisk-rust.exe
 RestartApplications=no
 LicenseFile=..\LICENSE
 VersionInfoVersion={#ProductVersion}
 VersionInfoCompany={#AppPublisher}
-VersionInfoDescription=BaiduPCS-Rust native desktop client
+VersionInfoDescription=BaiduPCS-WinUI native WinUI 3 desktop client
 VersionInfoProductName={#AppName}
 VersionInfoProductVersion={#ProductVersion}
 
@@ -60,6 +60,8 @@ var
   ResultCode: Integer;
 begin
   Exec(ExpandConstant('{cmd}'), '/c taskkill /IM {#AppExeName} /F /T >nul 2>nul', '',
+       SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{cmd}'), '/c taskkill /IM BaiduPCS.exe /F /T >nul 2>nul', '',
        SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{cmd}'), '/c taskkill /IM baidu-netdisk-rust.exe /F /T >nul 2>nul', '',
        SW_HIDE, ewWaitUntilTerminated, ResultCode);
