@@ -77,7 +77,7 @@ cmd.exe /c "scripts\check-desktop.bat test"
 - 保持现有 HTTP/WebSocket 契约稳定。确需变更时，应在同一提交中更新桌面端、fixture 和测试。
 - 不要在日志、错误信息、测试数据或提交内容中写入真实 Cookie、令牌或账号凭据。
 - 不要提交 `target/`、`dist/`、日志、数据库、会话文件或本机配置。
-- 修改版本时，同步更新根目录 `VERSION` 与 `desktop/Cargo.toml`、`backend/Cargo.toml` 的前三段版本；`VERSION` 必须是四段数字。
+- 修改版本时，同步更新根目录 `VERSION`（四段式 `A.B.C.D`）与 `desktop/Cargo.toml`、`backend/Cargo.toml` 的 SemVer 版本（`A.B.C+D`）。
 - 修改图标后，确认 `BaiduPCS-WinUI.exe` 的资源图标、运行中窗口图标、快捷方式和安装器图标均正常。
 
 ## 提交信息

@@ -19,15 +19,18 @@ $productVersion = (Get-Content -LiteralPath $versionFile -Raw).Trim()
 if ($productVersion -notmatch '^\d+\.\d+\.\d+\.\d+$') {
     throw "VERSION must contain exactly four numeric components: $productVersion"
 }
-$desktopCargo = Join-Path $root "desktop\Cargo.toml"
-$cargoVersionMatch = Select-String -LiteralPath $desktopCargo -Pattern '^\s*version\s*=\s*"([^"]+)"' |
-    Select-Object -First 1
-if (-not $cargoVersionMatch) {
-    throw "Could not read desktop package version from $desktopCargo"
-}
-$cargoVersion = $cargoVersionMatch.Matches[0].Groups[1].Value
-if ($productVersion -notmatch ('^' + [regex]::Escape($cargoVersion) + '\.\d+$')) {
-    throw "VERSION $productVersion is inconsistent with desktop Cargo version $cargoVersion"
+$vParts = $productVersion.Split('.')
+$expectedCargoVersion = "$($vParts[0]).$($vParts[1]).$($vParts[2])+$($vParts[3])"
+foreach ($cargoPath in @((Join-Path $root "desktop\Cargo.toml"), (Join-Path $root "backend\Cargo.toml"))) {
+    $cargoVersionMatch = Select-String -LiteralPath $cargoPath -Pattern '^\s*version\s*=\s*"([^"]+)"' |
+        Select-Object -First 1
+    if (-not $cargoVersionMatch) {
+        throw "Could not read package version from $cargoPath"
+    }
+    $cargoVersion = $cargoVersionMatch.Matches[0].Groups[1].Value
+    if ($cargoVersion -ne $expectedCargoVersion) {
+        throw "VERSION $productVersion expects Cargo version $expectedCargoVersion in $cargoPath, got $cargoVersion"
+    }
 }
 
 function Get-ShortGitSha {

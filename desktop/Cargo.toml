@@ -1,6 +1,6 @@
 [package]
 name = "baidupcs-winui"
-version = "0.26.1226"
+version = "0.26.1226+0"
 edition = "2021"
 rust-version = "1.100"
 license-file = "../LICENSE"

@@ -141,7 +141,7 @@ async fn main() -> anyhow::Result<()> {
 
     info!(
         "Baidu Netdisk Rust v{} 启动中...",
-        env!("CARGO_PKG_VERSION")
+        env!("BAIDUPCS_PRODUCT_VERSION")
     );
 
     let desktop_runtime = desktop::DesktopRuntime::from_env()?;

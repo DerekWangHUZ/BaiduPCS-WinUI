@@ -231,7 +231,7 @@ static NOTIFIER: LazyLock<Notifier> = LazyLock::new(|| Notifier {
     active: AtomicBool::new(false),
     client: reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
-        .user_agent(concat!("BaiduPCS-Rust/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("BaiduPCS-Rust/", env!("BAIDUPCS_PRODUCT_VERSION")))
         .build()
         .unwrap_or_default(),
     inspector: RwLock::new(None),

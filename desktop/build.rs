@@ -97,11 +97,11 @@ fn product_version() -> String {
         .trim()
         .to_string();
     let parts = windows_version_parts(&version);
-    let cargo_version = format!("{}.{}.{}", parts[0], parts[1], parts[2]);
+    let cargo_version = format!("{}.{}.{}+{}", parts[0], parts[1], parts[2], parts[3]);
     let package_version = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION is not set");
     assert_eq!(
         cargo_version, package_version,
-        "VERSION must match the first three Cargo package version components"
+        "VERSION ({version}) must match Cargo package version ({cargo_version})"
     );
 
     println!("cargo:rustc-env=BAIDUPCS_PRODUCT_VERSION={version}");

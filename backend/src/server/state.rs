@@ -425,7 +425,7 @@ impl AppState {
             let session_path = config_dir.join("session.json");
             let accounts_path = config_dir.join("accounts.json");
             // 每个程序版本备份一次：升级 / 降级后首次启动重新备份，只保留最近几份
-            let app_version = env!("CARGO_PKG_VERSION");
+            let app_version = env!("BAIDUPCS_PRODUCT_VERSION");
             if needs_pre_migration_backup(
                 &config_dir,
                 &real_db_path,
