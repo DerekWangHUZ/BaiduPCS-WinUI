@@ -143,7 +143,8 @@ fn compile_windows_resources(product_version: String) {
         .replace('\\', "\\\\")
         .replace('"', "\\\"");
     let source = format!(
-        r#"#include <windows.h>
+        r#"#pragma code_page(65001)
+#include <windows.h>
 
 1 ICON "{escaped_icon}"
 
@@ -160,11 +161,11 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "BaiduPCS-WinUI contributors"
+            VALUE "CompanyName", "壹次心"
             VALUE "FileDescription", "BaiduPCS-WinUI native WinUI 3 desktop client"
             VALUE "FileVersion", "{product_version}"
             VALUE "InternalName", "BaiduPCS-WinUI"
-            VALUE "LegalCopyright", "Copyright (c) 2026 DerekWangHUZ & BaiduPCS-WinUI contributors"
+            VALUE "LegalCopyright", "Copyright (c) 2026 壹次心"
             VALUE "OriginalFilename", "BaiduPCS-WinUI.exe"
             VALUE "ProductName", "BaiduPCS-WinUI"
             VALUE "ProductVersion", "{product_version}"
@@ -185,6 +186,7 @@ END
     let rc = find_resource_compiler();
     let output = Command::new(&rc)
         .arg("/nologo")
+        .arg("/c65001")
         .arg(format!("/fo{}", resource_path.display()))
         .arg(&source_path)
         .output()

@@ -68,7 +68,8 @@ fn compile_windows_resources(product_version: &str) {
         .collect::<Vec<_>>()
         .join(",");
     let source = format!(
-        r#"#include <windows.h>
+        r#"#pragma code_page(65001)
+#include <windows.h>
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION {numeric_version}
@@ -83,11 +84,11 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "BaiduPCS-Rust / BaiduPCS-WinUI contributors"
+            VALUE "CompanyName", "komorebiCarry / 壹次心"
             VALUE "FileDescription", "BaiduPCS-Rust backend sidecar"
             VALUE "FileVersion", "{product_version}"
             VALUE "InternalName", "baidu-netdisk-rust"
-            VALUE "LegalCopyright", "Copyright (c) BaiduPCS-Rust contributors"
+            VALUE "LegalCopyright", "Copyright (c) komorebiCarry (BaiduPCS-Rust) & 壹次心"
             VALUE "OriginalFilename", "baidu-netdisk-rust.exe"
             VALUE "ProductName", "BaiduPCS-Rust"
             VALUE "ProductVersion", "{product_version}"
@@ -108,6 +109,7 @@ END
     let rc = find_resource_compiler();
     let output = Command::new(&rc)
         .arg("/nologo")
+        .arg("/c65001")
         .arg(format!("/fo{}", resource_path.display()))
         .arg(&source_path)
         .output()

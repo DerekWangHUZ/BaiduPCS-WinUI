@@ -3,7 +3,7 @@
 #define ProductVersion "0.26.1226.0"
 #endif
 #define AppVersion ProductVersion
-#define AppPublisher "BaiduPCS-WinUI contributors"
+#define AppPublisher "壹次心"
 #define AppExeName "BaiduPCS-WinUI.exe"
 #define StageDir "..\dist\stage"
 #ifndef BuildTag
@@ -34,6 +34,7 @@ RestartApplications=no
 LicenseFile=..\LICENSE
 VersionInfoVersion={#ProductVersion}
 VersionInfoCompany={#AppPublisher}
+VersionInfoCopyright=Copyright (c) 2026 壹次心
 VersionInfoDescription=BaiduPCS-WinUI native WinUI 3 desktop client
 VersionInfoProductName={#AppName}
 VersionInfoProductVersion={#ProductVersion}
